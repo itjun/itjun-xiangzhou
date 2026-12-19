@@ -1,0 +1,11 @@
+{
+  "name": "itjun-xiangzhou",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "paint:roads": "node scripts/paint-valley-roads.mjs"
+  },
+  "devDependencies": {
+    "sharp": "0.35.5"
+  }
+}
