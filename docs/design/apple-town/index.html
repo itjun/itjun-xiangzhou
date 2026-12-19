@@ -1,0 +1,72 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>苹果镇 · 点亮末班车</title>
+<style>
+@font-face{font-family:wen;src:url(../../../public/fonts/LXGWWenKai-Regular.woff2)}
+*{box-sizing:border-box}body{margin:0;background:#faf4df;color:#253f36;font:17px/1.5 wen,sans-serif}button{font:inherit;color:inherit;cursor:pointer;border:0;background:none;border-radius:12px;padding:7px 13px}button:hover{background:#f6dea0}button:focus-visible{outline:3px solid #e55a36}header,nav,.row,footer,.bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header,.bar,footer{justify-content:space-between}header{border-bottom:2px dashed #c7bf99;padding:15px 0;margin-bottom:16px}main{max-width:1760px;margin:auto;width:95%}h1,h2,h3,p{margin:0}h1{font-size:clamp(25px,2.3vw,40px);letter-spacing:1px}h1 span{color:#c44529}small{font-size:15px;color:#56685b}button.on,.primary{background:#214d41;color:white}button.on:hover,.primary:hover{background:#386859}.layout{display:grid;grid-template-columns:minmax(0,1fr) clamp(314px,25vw,410px);gap:20px;align-items:start}
+#viewport,.card,dialog{border:2px solid #3f4937;box-shadow:0 4px #d8cb9f;border-radius:22px;background:#fffdf1;overflow:hidden}
+#viewport{position:relative;aspect-ratio:5/3;touch-action:pan-y;background:#badf7c}#world{position:absolute;inset:0;transform-origin:0 0}img{display:block;width:100%}svg,#pins{position:absolute;inset:0;width:100%;height:100%}.pin{position:absolute;transform:translate(-50%,-50%);display:flex;align-items:center;gap:6px;white-space:nowrap;background:#fffae4;border:2px solid #473f27;border-radius:30px;padding:3px 10px 3px 4px;font-size:clamp(13px,1.16vw,21px);box-shadow:0 3px #59412455;font-weight:bold}.pin b{background:#245746;color:white;width:1.7em;line-height:1.7;border-radius:50%}.pin.sel{background:#ffcf45;z-index:2}.pin.sel b{background:#b74224}.bar{margin:0 0 12px}.bar button,#route button,footer button{background:#fffdf2;border:1px solid #b8b795;padding:5px 10px}.bar button.on,#route button.on{background:#215645;color:white}
+footer{margin:14px 0}#route{margin:12px 0 22px}.card{padding:18px}#photo{position:relative;display:block;width:100%;overflow:hidden;padding:0;border:1px solid #716944;margin:12px 0}#photo span{position:absolute;bottom:7px;right:7px;background:#203d33e8;color:white;padding:3px 9px;border-radius:9px;font-size:14px}
+h2{font-size:25px}h3{font-size:19px;color:#ad4323;margin:13px 0 4px}#description{min-height:4.5em}#detail .row{border-top:1px dashed #c7bf99;margin-top:16px;padding-top:13px;justify-content:space-between}.tag{font-size:15px;color:#a34022;font-weight:bold}dialog{padding:0;width:min(96vw,1200px);max-width:96vw;color:inherit}dialog::backdrop{background:#142722ca}.scene{position:relative;container-type:inline-size}.hud{position:absolute;top:3%;left:2%;right:2%;display:flex;justify-content:space-between;font:bold 2cqw wen}.hud span{background:#fff8dded;padding:.5em .85em;border-radius:2em;border:2px solid #614b36}.hud b{color:#cc4434}dialog .row{padding:10px 14px;justify-content:space-between}.rules{display:grid;grid-template-columns:repeat(2,1fr);gap:18px;margin:18px 0}.rules .card{padding:23px}.rules p{margin:6px 0 14px}.rules img{border-radius:14px;max-height:245px;object-fit:cover;margin-bottom:15px}kbd{font:bold 15px monospace;background:#ffdf88;padding:3px 7px;border-radius:5px}#viewport:fullscreen{width:min(100vw,166.6667vh);height:min(60vw,100vh);margin:auto}#viewport:fullscreen::backdrop{background:#17312a}#exit{display:none;position:absolute;right:12px;top:10px;background:white}#viewport:fullscreen #exit{display:block}
+[hidden]{display:none!important}@media(max-width:980px){.layout,.rules{grid-template-columns:1fr}.pin{font-size:13px}.card{padding:14px}nav{gap:3px}header{margin-bottom:10px}}@media(max-width:630px){.pin{padding:2px}.pin span{display:none}button{font-size:15px;padding:6px 8px}.row{gap:5px}.hud{font-size:2.6cqw}.bar{gap:5px}h2{font-size:21px}}
+</style>
+<main><header><h1><span>苹果镇</span> · 点亮末班车</h1><nav><button class="on">全镇地图</button><button>一局怎么玩</button><button>家人和僵尸</button></nav><small>斜俯视 2D　·　玩法提案 01</small></header>
+<section class="layout">
+<div><div class="bar"><div class="row"><button id="labels" class="on">地名</button><button id="lines" class="on">路线</button></div><div class="row"><button id="minus">－</button><button id="reset">100%</button><button id="plus">＋</button><button id="expand">全屏</button></div></div>
+<div id="viewport"><div id="world"><img src="town.webp" alt="苹果镇全景，两座木桥跨过河流，西岸有家园、苹果街、风车田、钟楼和车站，东岸有水车坊与乐园" draggable="false"><svg viewBox="0 0 4000 2400"><path id="under" stroke="#fffbe5" stroke-width="30" fill="none"/><path id="trail" stroke="#bf4126" stroke-width="17" stroke-linecap="round" stroke-dasharray="22 33" fill="none"/></svg><div id="pins"></div></div><button id="exit">退出全屏</button></div>
+<footer><small>点地名看战斗近景，放大后可拖动地图。编号用于找地方。</small><button id="clear">看无标记原画</button></footer>
+<div class="row" id="route"><b>路线示例</b><button class="on">先去风车田</button><button>先过北桥</button></div><p id="order"></p></div>
+<aside class="card" id="detail"><div class="tag" id="status"></div><h2 id="name"></h2><button id="photo"><img id="shot"><span>放大看战斗 ↗</span></button><h3 id="task"></h3><p id="description"></p><h3>打完以后</h3><p id="reward"></p><div class="row"><button id="prev">← 上一处</button><button id="next" class="primary">下一处 →</button></div></aside>
+</section>
+<section hidden>
+<h2>让末班车带大家回家</h2><p>一局约 15～20 分钟。选一位家人走完全程。没有全局倒计时，可以停下来认路。</p>
+<div class="rules">
+<article class="card"><img src="1.webp"><h2>出门找钥匙　约 2 分钟</h2><p>先在家门口练走位。走到苹果街，打掉偷钥匙的铁锅怪，捡起一把能打开三处电箱的金钥匙。</p>全镇从一开始就能走。按 Esc 看地图，亮灯的地方已经完成，闪动的小旗指向你选的下一站。沿街的房屋是障碍，走到屋后屋顶变淡。</article>
+<article class="card"><img src="2.webp"><h2>修好三处电站　约 8 分钟</h2><p>风车、钟楼、水车，想先去哪都行。靠近闪电箱按 E 开始。每处两波，第一波熟悉机关，第二波加入精英。打完两波才亮灯。</p>电箱不会掉血。可以把僵尸引开再绕回来。走远时任务暂停，回到这里接着打。一次只启动一个电箱，每种奖励本局只领一次。</article>
+<article class="card"><img src="5.webp"><h2>乐园亮灯　约 3 分钟</h2><p>三处都有电后，启动摩天轮下的总开关。先绕木马打掉鼓手，再清掉两拨追兵。亮灯后，车站响起汽笛。</p>从南桥往西走。可以沿河边小路绕到大脚怪背后，也可以直冲站台。桥一直开着，想回苹果街拿补给也行。</article>
+<article class="card"><img src="6.webp"><h2>守住站台　约 3 分钟</h2><p>靠近列车后大脚怪出现。先跺脚，再沿红线冲刺。躲开后它会喘气 3 秒。半血后连跺两下，召来两只飞毛腿。</p>打败大脚怪、清完追兵，再靠近列车按 E 上车。结算亮灯数、击败数和用时。下一局可以换人、换路线。</article>
+<article class="card"><h2>受伤了怎么办？</h2><p>家门口和苹果街的红十字箱各能回 40 点血，满血留着。每次点亮电站回 25 点血并自动存档。</p>倒下可以无限重试，满血从最近完成的地点出发。保留钥匙和已点亮的灯，没打完的这一场从第一波开始。退出时也按这条规则续玩。</article>
+<article class="card"><h2>一只手走，另一只手出招</h2><p><kbd>WASD</kbd> 或方向键八向移动。按住 <kbd>J</kbd> 连续攻击最近的可见敌人。建筑挡住弹道，绕出墙角再打。</p><p>按 <kbd>K</kbd> 看脚下范围，再按一次释放。范围跟着人物移动。瞄准时按 <kbd>Esc</kbd> 取消，不消耗冷却。</p><kbd>E</kbd> 开箱、启动机关、上车。手柄用左摇杆移动，X 攻击、Y 大招、A 互动、B 取消。</article>
+</div></section>
+<section hidden><h2>四位家人，选一位出发</h2><div class="rules" id="family"></div>
+<div class="rules"><div class="card"><img src="3.webp"><h2>看衣服认出追兵</h2><p>紫衣小僵尸慢慢围上来，蓝衣飞毛腿会沿直线扑。橙衣怪隔着路扔橘子，看到地上橙圈就往旁边走。铁锅怪要先打掉头盔。</p>鼓手敲鼓给附近同伴加速，优先打它。木门怪从正面挡住攻击，绕背或借水流转动盾牌。青蛙怪跳过水沟，落地前先画圈。</div><div class="card"><img src="6.webp"><h2>大脚怪的三个信号</h2><p>红圈亮起，离开圈。红线伸出来，横着跑。头顶冒星星，靠近放大招。半血后看准第二个红圈再回头。</p>所有红色预警至少留 1 秒。挨打后闪烁保护 1.5 秒。僵尸被打败后变成彩纸。普通路段最多同时出现 8 只，乐园最多 12 只。</div></div></section>
+</main>
+<dialog><div class="scene"><img id="large"><div class="hud"><span>姐姐　<b>♥ 82 / 100</b></span><span id="goal"></span></div></div><div class="row"><button id="back">← 上一处</button><button id="toggle">状态栏</button><button id="forward">下一处 →</button><button class="primary" id="close">返回全图</button></div></dialog>
+<script>
+const $=s=>document.querySelector(s), el=id=>document.getElementById(id)
+const data=[
+['家门口',630,1830,'出发','绕过花坛，试试飞来骨','两只小僵尸从左右靠近。沿着花坛走，让飞来骨飞出去打中一只，回来再碰到另一只。','沿右上方的路去苹果街。左侧林间小路也能通到风车田。'],
+['苹果街',1240,1210,'钥匙','拦住偷钥匙的铁锅怪','从小吃车旁走到斑马线，避开橘子，打掉铁锅。钥匙掉在地上，走过去就能捡起来。','拿到金钥匙，三个电箱一起解锁。西边去风车田，北边通钟楼，往右上过桥去水车坊。'],
+['风车田',590,550,'电站 · 可自由排序','把追兵引到草捆前','开箱后，铁锅怪从田边走来。等怪物排成一行，站到草捆后按 E，把草捆往面朝的方向推出去，撞掉一排铁锅。','风车转起来，移动速度提高 15%。沿北边弯道能直接走到钟楼。'],
+['月亮钟楼',1820,480,'电站 · 可自由排序','踩响金钟，打断鼓声','鼓手让伙伴跑得更快。引它们来到金色踏板附近，再踩下踏板。钟声让周围的僵尸停住 2 秒，8 秒后可以再踩。','大招冷却缩短 2 秒。过北桥就是水车坊，往南能回苹果街。'],
+['水车坊',2920,740,'电站 · 可自由排序','借水流冲开木门盾','木门怪从北桥过来，青蛙怪从河边跳上岸。等盾牌排成一列，在电箱旁按 E 放水。水流把它们转过去，趁机打背后。','每次普攻额外穿过一只小怪。三站都亮后，沿河走近路，或从外圈绕到乐园。'],
+['星星乐园',3230,1720,'总开关','绕着木马点亮摩天轮','开关一响，两边的追兵一起赶来。木马能挡住橘子，也会挡住你的攻击。绕出边缘打鼓手，再用大招清场。','两波打完，摩天轮亮起，回满血并存档。从南桥往左走，听汽笛找列车。'],
+['末班车站',1920,1920,'首领战','躲开大脚怪的连环跺脚','红圈里会挨踩。等它冲过头，趁它喘气的 3 秒追上去打。半血以后会连踩两下，别太早跑回来。','大脚怪和追兵都倒下后，走到列车边按 E 上车。全家坐上末班车，本局获胜。']]
+let i=1,seq=[0,1,2,3,4,5,6],scale=1,x=0,y=0
+const D=$('dialog'),V=el('viewport'),pins=el('pins')
+function select(n){i=n;let [name,u,v,status,task,desc,reward]=data[i]
+Object.entries({name,status:'0'+(i+1)+'　/　'+status,task,description:desc,reward,goal:name+' · '+status.split(' ·')[0]}).forEach(([k,t])=>el(k).textContent=t)
+for(let id of ['shot','large']){el(id).src=i+'.webp';el(id).alt=name+'战斗近景'}
+Array.from(pins.children).forEach((p,j)=>p.classList.toggle('sel',i===j));if(scale>1)focusAt()}
+function openScene(){D.showModal()}
+data.forEach(([n,u,v],j)=>{let p=document.createElement('button');p.className='pin';p.title=n;p.style.cssText='left:'+u/40+'%;top:'+v/24+'%';p.innerHTML='<b>'+(j+1)+'</b><span>'+n+'</span>';p.onclick=()=>{select(j);openScene()};pins.append(p)})
+function move(d){select(seq[(seq.indexOf(i)+d+7)%7])}
+el('back').onclick=el('prev').onclick=()=>move(-1);el('forward').onclick=el('next').onclick=()=>move(1);el('photo').onclick=openScene;el('close').onclick=()=>D.close();el('toggle').onclick=()=>$('.hud').hidden=!$('.hud').hidden
+onkeydown=e=>{if(e.key==='ArrowRight'||e.key==='ArrowLeft')move(e.key==='ArrowRight'?1:-1)}
+function layer(k,id,visible){el(k).classList.toggle('on',visible);$(id).style.display=visible?'':'none';el('clear').textContent=$('svg').style.display==='none'&&pins.style.display==='none'?'恢复标记':'看无标记原画'}
+for(let [k,id] of [['labels','#pins'],['lines','svg']])el(k).onclick=()=>layer(k,id,!el(k).classList.contains('on'))
+el('clear').onclick=()=>{let f=el('clear').textContent==='恢复标记';layer('labels','#pins',f);layer('lines','svg',f)}
+document.querySelectorAll('#route button').forEach((p,j)=>p.onclick=()=>{
+seq=j?[0,1,4,3,2,5,6]:[0,1,2,3,4,5,6]
+let path='M630 1830 Q630 1510 950 1460 L1240 1210 '+(j?'Q2140 1290 2170 740 H2920 H2260 Q1970 745 1820 480 L1330 450 Q950 300 590 550 Q410 760 480 970 Q580 1320 1240 1210 Q1840 1170 1920 1920 Q2020 1710 2240 1720 H3230 M3230 1720 H2240 Q2270 1970 1920 1920':'Q580 1320 480 970 Q410 760 590 550 Q950 300 1330 450 L1820 480 Q1970 745 2260 740 H2920 Q2710 970 2930 1280 L3230 1720 H2240 Q2020 1710 1920 1920')
+for(let id of ['under','trail'])el(id).setAttribute('d',path)
+el('order').textContent=seq.map(n=>data[n][0]).join(' → ')+(j?'。先拿穿透，回程经车站去乐园。开灯前经过车站不会触发首领。':'。少走回头路，先拿加速。')
+document.querySelectorAll('#route button').forEach(b=>b.classList.toggle('on',b===p));layer('lines','svg',true)})
+$('#route button').click()
+function draw(){x=Math.min(0,Math.max(1-scale,x));y=Math.min(0,Math.max(1-scale,y));el('world').style.transform='translate('+x*100+'%,'+y*100+'%) scale('+scale+')';el('reset').textContent=scale*100+'%';V.style.touchAction=scale>1?'none':'pan-y';V.style.cursor=scale>1?'grab':'';for(let p of pins.children)p.style.transform='translate(-50%,-50%) scale('+1/scale+')'}
+function focusAt(){x=.5-data[i][1]/4000*scale;y=.5-data[i][2]/2400*scale;draw()}
+el('plus').onclick=()=>{scale=Math.min(4,scale+.5);focusAt()};el('minus').onclick=()=>{scale=Math.max(1,scale-.5);focusAt()};el('reset').onclick=()=>{scale=1;draw()}
+let drag;V.onpointerdown=e=>{if(scale>1&&!e.target.closest('button')){V.setPointerCapture(e.pointerId);drag=[x,y,e.clientX,e.clientY]}};V.onpointermove=e=>{if(drag){x=drag[0]+(e.clientX-drag[2])/V.clientWidth;y=drag[1]+(e.clientY-drag[3])/V.clientHeight;draw()}};V.onlostpointercapture=()=>drag=null
+el('expand').onclick=()=>V.requestFullscreen();el('exit').onclick=()=>document.exitFullscreen()
+document.querySelectorAll('nav button').forEach((p,j)=>p.onclick=()=>{document.querySelectorAll('section').forEach((s,k)=>s.hidden=j!==k);document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b===p))})
+for(let [who,weapon,hp,skill,cd,tip] of [['爸爸','雪花',140,'冰封大地',12,'先冻住小怪 2 秒，再震两次。适合守桥。'],['妈妈','火球',110,'烈焰花园',14,'火花跟着脚步烧 5 次。绕着人群跑，留出一条火路。'],['姐姐','飞来骨',100,'飞旋风暴',11,'旋风跟着你打 6 次。绕过草捆，让追兵排成一串。'],['妹妹','小月亮',90,'三月齐落',9,'跑得最快。三轮月光中第一轮最强，等追兵靠近再放。']])el('family').insertAdjacentHTML('beforeend','<article class="card"><h2>'+who+' · '+weapon+'</h2><small>生命 '+hp+'　大招冷却 '+cd+' 秒</small><h3>'+skill+'</h3>'+tip+'</article>')
+select(1)
+</script></html>

@@ -1,0 +1,27 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>苹果街口 · 三种视角</title>
+<style>
+@font-face{font-family:wen;src:url(../../../public/fonts/LXGWWenKai-Regular.woff2)}
+*{box-sizing:border-box}body{background:#fff9ea;color:#41312c;margin:auto;padding:1.6vw 3vw;font:18px wen,cursive;max-width:1800px}header,nav,footer,.tools{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header,footer{justify-content:space-between}h1{font-size:clamp(24px,2.3vw,40px);margin:0}h1 span{color:#bb473a}small{font-size:15px;color:#805c49}button{cursor:pointer;color:inherit;font:inherit;border:2px solid #644134;padding:7px 15px;background:#fffef7;border-radius:18px 16px 21px 15px;box-shadow:0 3px #644134}button:hover{background:#ffe599}button.on{background:#ffcb51;transform:translateY(2px);box-shadow:0 1px #644134}
+main{margin:20px auto 14px;max-width:min(100%,calc((100vh - 165px)*1.7778))}figure{margin:0;position:relative;overflow:hidden;border:3px solid #56382b;border-radius:22px;container-type:inline-size;background:#efdaae;cursor:zoom-in}img{width:100%;display:block}aside,strong,em{position:absolute;background:#fff8e6ef;border:.22cqw solid #59392d;box-shadow:0 .25cqw #644134;border-radius:2cqw;padding:.45cqw 1.1cqw;font:bold 1.7cqw wen;display:flex;align-items:center;gap:.7cqw}aside{top:2%;left:1.4%}i{background:linear-gradient(90deg,#fa666d 82%,#eedaba 82%);width:10cqw;height:1.2cqw;border:.17cqw solid #633;border-radius:1cqw}strong{bottom:2%;right:1.4%}em{top:2%;right:1.4%}b{color:#b63342}.clean aside,.clean strong,.clean em{display:none}main.grid{display:grid;grid-template-columns:repeat(3,1fr);max-width:none;gap:12px}figcaption{padding:10px;text-align:center;background:#fff}main:not(.grid) figcaption{display:none}footer{font-size:17px}#note{max-width:65ch}main:fullscreen{background:#251f19;display:grid;place-items:center;max-width:none;margin:0}main:fullscreen figure{width:min(100vw,177.77vh);border:none;border-radius:0;cursor:zoom-out}
+@media(max-width:950px){main.grid{grid-template-columns:1fr}button{font-size:15px;padding:6px 10px}main{max-width:100%}body{padding:12px}nav{gap:7px}}
+</style>
+<header><h1><span>苹果街口</span> · 僵尸来啦！</h1><nav></nav><button id="all">三图对照</button></header>
+<main></main><footer><div id="note"></div><div class="tools"><small>视角草稿　按 1 / 2 / 3 切换</small><button id="hud">隐藏状态栏</button><button id="full">全屏</button></div></footer>
+<script>
+const names=['A　正俯视','B　斜俯视','C　等距斜俯视'],notes=['从屋顶往下看，留意斑马线两侧的来敌和箱子之间的空隙。','看得到店门和窗户。留意下方树冠挡住了多少围栏。','街道沿对角线展开。看看右下角靠近面包店的僵尸，能否一眼分清远近。']
+const main=document.querySelector('main'),nav=document.querySelector('nav')
+let active=0
+names.forEach((n,i)=>{
+nav.insertAdjacentHTML('beforeend','<button>'+n+'</button>');nav.lastChild.onclick=()=>show(i)
+main.insertAdjacentHTML('beforeend','<figure><img alt="'+n+'" src="'+i+'.webp"><aside>姐姐 <i></i> 82 / 100</aside><em>第 2 波　 01:36</em><strong><b>J</b> 飞来骨　<b>K</b> 飞旋风暴</strong><figcaption>'+n+'</figcaption></figure>')
+main.lastChild.onclick=()=>main.classList.contains('grid')?show(i):zoom()
+})
+function show(i){active=i;main.classList.toggle('grid',i===3);all.classList.toggle('on',i===3)
+names.forEach((n,j)=>{main.children[j].hidden=i!==3&&j!==i;nav.children[j].classList.toggle('on',j===i)})
+note.textContent=notes[i]||'同一个街口，同一批僵尸。点任意画面放大对比。'}
+function zoom(){if(document.fullscreenElement)return document.exitFullscreen();if(active===3)show(1);main.requestFullscreen()}
+all.onclick=()=>show(active===3?1:3);full.onclick=zoom
+hud.onclick=()=>hud.textContent=main.classList.toggle('clean')?'显示状态栏':'隐藏状态栏'
+onkeydown=e=>{if(['1','2','3'].includes(e.key))show(+e.key-1);if(e.key==='ArrowRight'||e.key==='ArrowLeft')show((active+(e.key==='ArrowRight'?1:2))%3)}
+show(1)
+</script></html>
