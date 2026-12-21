@@ -1,5 +1,13 @@
 extends RefCounted
 
+const OBJECTS_TEX := preload("res://art/expedition/objectives.png")
+const FESTIVAL := preload("res://art/expedition/festival.png")
+const FESTIVAL_RECTS := [
+	Rect2(63,3,209,319),Rect2(377,2,198,322),Rect2(687,2,202,321),Rect2(990,0,249,322),
+	Rect2(26,380,260,209),Rect2(346,332,248,283),Rect2(639,329,290,291),Rect2(934,351,316,233),
+	Rect2(33,672,250,249),Rect2(350,624,240,313),Rect2(670,624,236,313),Rect2(981,624,232,313),
+	Rect2(8,939,303,314),Rect2(334,966,272,277),Rect2(654,943,274,303),Rect2(949,950,297,296)
+]
 const FONT := preload("res://art/story.ttf")
 const SPIRIT := preload("res://art/guide/spirit.webp")
 const CASKETS := preload("res://art/guide/caskets.webp")
@@ -86,9 +94,9 @@ func item(node: CanvasItem, icon: int, pos: Vector2, size: float, angle := 0.0, 
 	node.draw_texture_rect_region(pages.items,Rect2(-span/2,span),src,tint)
 	node.draw_set_transform(Vector2.ZERO)
 
-func person(node: CanvasItem, actor: Actor, at: Vector2, height: float, tint := Color.WHITE) -> void:
+func person(node: CanvasItem, actor: Actor, at: Vector2, height: float, tint := Color.WHITE, keep_pot := false) -> void:
 	var sheet := actor.sprite()
-	if actor.kind=="pot" and actor.hp<=actor.maximum-38:
+	if actor.kind=="pot" and actor.hp<=actor.maximum-38 and not keep_pot:
 		sheet="walker"
 	var frame := actor.frame()
 	if sheet in ["sister","mom","dad","little"] and frame>=12:
@@ -106,3 +114,25 @@ func person(node: CanvasItem, actor: Actor, at: Vector2, height: float, tint := 
 	node.draw_set_transform(Vector2.ZERO)
 	if actor.kind=="door" and actor.expose<=0:
 		item(node,13,at+Vector2(flip*height*0.27,-height*0.38),height*0.86,-0.11*flip)
+
+const KEEPER := preload("res://art/guide/keeper.png")
+const FRIENDS := preload("res://art/guide/friends.png")
+const REGIONS := [Rect2(80,5,501,586),Rect2(637,0,613,608),Rect2(91,595,452,648),Rect2(692,610,500,632),
+	Rect2(0,0,617,619),Rect2(628,0,626,626),Rect2(45,627,510,627),Rect2(674,628,560,626)]
+
+static func objective(node: CanvasItem, id: int, pos: Vector2, width: float, rotation_angle := 0.0) -> void:
+	var cell := Vector2(OBJECTS_TEX.get_size())/4.0
+	var src := Rect2(Vector2(id%4,id/4)*cell+Vector2.ONE*2,cell-Vector2.ONE*4)
+	node.draw_set_transform(pos,rotation_angle)
+	node.draw_texture_rect_region(OBJECTS_TEX,Rect2(-Vector2.ONE*width/2,Vector2.ONE*width),src)
+	node.draw_set_transform(Vector2.ZERO)
+
+static func festival(node: CanvasItem, id: int, foot: Vector2, height: float, tint := Color.WHITE) -> void:
+	var src: Rect2=FESTIVAL_RECTS[id]
+	var w := height*src.size.x/src.size.y
+	node.draw_texture_rect_region(FESTIVAL,Rect2(foot-Vector2(w*0.5,height),Vector2(w,height)),src,tint)
+
+static func figure(node: CanvasItem, id: int, foot: Vector2, height: float, tint := Color.WHITE) -> void:
+	var region: Rect2=REGIONS[id]
+	var span := Vector2(height*region.size.x/region.size.y,height)
+	node.draw_texture_rect_region(KEEPER if id<4 else FRIENDS,Rect2(foot-Vector2(span.x/2,height),span),region,tint)

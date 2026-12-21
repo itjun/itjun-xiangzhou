@@ -1,13 +1,18 @@
 extends Node2D
 
 const C := preload("res://game/catalog.gd")
+const ValleyRun := preload("res://game/expedition/valley_run.gd")
 const Art := preload("res://ui/art.gd")
 const Town := preload("res://game/town.gd")
 const Actor := preload("res://game/actor.gd")
 const Game := preload("res://game/adventure.gd")
 const Combat := preload("res://game/combat.gd")
+const Growth := preload("res://game/growth.gd")
+const Stories := preload("res://game/stories.gd")
+const Defense := preload("res://game/defense.gd")
 const Facades := preload("res://ui/facades.gd")
 const ElementArt := preload("res://ui/element_art.gd")
+const FerrisWheel := preload("res://ui/ferris_wheel.gd")
 # 保留场景中的物件用途和碰撞，只替换对应的图集。
 const MARKET := {"street-0":0,"street-1":1,"street-3":2,"street-8":3,"street-11":4,
 	"street-15":5,"moving-5":6,"rail-5":7,"moving-8":8}
@@ -22,7 +27,15 @@ var extent := C.OUTDOORS
 const CONFETTI := [Color("ffc936"),Color("ff6767"),Color("44dfdd"),Color("a4d956"),Color("c57add")]
 var art: Art
 var facades: Facades
+var wheel := FerrisWheel.new()
 var game: Game
+var valley: ValleyRun
+var lights: Array
+var lit_at: Dictionary
+var is_fair := false
+var is_rushing := false
+var ground_focus := Vector2.ZERO
+var cover_checks := PackedVector2Array()
 var camera := Vector2.ZERO
 var floor_layer := Sprite2D.new()
 var floor_shader := ShaderMaterial.new()
@@ -112,6 +125,15 @@ func follow(dt: float, snap := false) -> void:
 				center.x+=clampf(delta.x*0.22,-119,119)
 				center.y+=clampf(delta.y*0.55-52,-218,105)
 				break
+	# 守塔时把整圈放在塔血条和技能栏之间，人在圈内移动也能看到进度。
+	if battle.guard.active():
+		var anchor := battle.guard.center-Vector2(0,26)
+		var freedom := Vector2(260,8)
+		center=anchor+(battle.hero.pos-battle.guard.center).clamp(-freedom,freedom)
+		if battle.guard.outside>0:
+			center=center.lerp(battle.hero.pos,smoothstep(0.05,0.8,battle.guard.outside))
+	elif battle.guard.result=="defended" and not game.run.growth.pending.is_empty():
+		center=game.plan.towers[game.run.growth.pending[0]]-Vector2(0,26)
 	var target := (center-extent*0.5).clamp(Vector2.ZERO,end)
 	if snap or target.distance_to(camera)>450:
 		camera=target
@@ -123,10 +145,145 @@ func follow(dt: float, snap := false) -> void:
 	floor_shader.set_shader_parameter("phase",t)
 	queue_redraw()
 
+# 同一台相机跟随全镇漫游和局部战斗。只有初次进镇和出屋时跳到实际位置。
+var is_on_shuttle := false
+
+func follow_valley(trip: ValleyRun, dt: float, snap := false) -> void:
+	if not facades:
+		facades=Facades.new()
+	var is_new := not valley or valley.town!=trip.town
+	valley=trip
+	var focus := trip.focus()
+	facades.prepare(trip.town,focus)
+	t=trip.clock()
+	lights=trip.lights
+	lit_at=trip.lit_at
+	is_fair=trip.flags.get("power",false) or (trip.battle!=null and trip.plan.zone==9 and trip.battle.is_switched)
+	is_rushing=trip.battle!=null and trip.plan.zone==7 and trip.battle.charge_cd>3
+	if trip.tale and trip.story==4:
+		is_fair=true
+	if trip.tale and trip.story==3 and 7 in lights:
+		is_rushing=true
+	if trip.scene:
+		if trip.scene.id=="fair":
+			is_fair=trip.scene.age>=1.0
+		elif trip.scene.id=="stream":
+			is_rushing=trip.scene.age>=0.82
+	ground_focus=focus
+	cover_checks.clear()
+	if trip.tale and not trip.battle and not trip.scene:
+		cover_checks.append(trip.destination())
+		for pt in trip.tale.points:
+			cover_checks.append(pt)
+	for chest in trip.caches:
+		if not chest.open:
+			cover_checks.append(chest.at)
+	if trip.is_escorting():
+		cover_checks.append(trip.companion)
+	var center := focus-Vector2(0,66)
+	var span := 1720.0
+	if trip.battle:
+		center=focus.lerp(trip.point(),0.32)-Vector2(0,64)
+		center+=Vector2(0,clampf((focus.y-trip.point().y)*0.16,-50,50))
+		span=1920.0 if trip.plan.is_boss or trip.plan.is_tower else 1720.0
+		var field := trip.battle.field
+		for p in [field.post,field.goal,field.chest,trip.battle.machine]:
+			if p!=Vector2.ZERO:
+				cover_checks.append(p)
+		for z in trip.battle.enemies:
+			cover_checks.append(z.pos)
+	elif trip.is_working():
+		span=1360.0
+		center=focus.lerp(trip.point(),0.5)-Vector2(0,36)
+		if trip.plan.activity=="paint":
+			center.x+=98
+		elif trip.plan.activity=="rail":
+			center=trip.point()+Vector2(192,73)
+			span=1460
+		elif trip.plan.activity=="wheel":
+			center.y+=62
+	else:
+		for id in C.HOUSES.size():
+			var lift := 92.0*(1.0-smoothstep(105,490,focus.distance_to(C.door(id))))
+			center.y=minf(center.y,focus.y-66-lift)
+		# 出门时给下方的多行奖励留位置，避免挡住推车的人。
+		if not trip.card_sets.is_empty() and trip.card_sets[0].size()>=2:
+			center.y=maxf(center.y,focus.y-32)
+	if trip.scene:
+		# 跟着孩子做出的变化移镜。下方给字幕留出空间，末班车镜头落在车厢门口。
+		var view := trip.scene
+		var amount := view.progress(0,1.47)
+		var target := focus.lerp(trip.point(),0.31)-Vector2(0,73)
+		var width := 1200.0
+		match view.id:
+			"rails":
+				target=trip.last_stop+Vector2(229,-32)
+				width=1480
+			"signal":
+				target=C.zone(5).lerp(focus,0.3)-Vector2(0,89)
+				width=1532
+			"stream":
+				target=C.zone(7)+Vector2(-83,58)
+				width=1800
+			"fair","station","relay":
+				target=C.zone(9)+Vector2(0,-135)
+				width=1840
+				if view.id=="station":
+					var meet := view.progress(2.2,4.56)
+					target=target.lerp(focus.lerp(trip.point(),0.4)-Vector2(0,48),meet)
+					width=lerpf(width,1310,meet)
+			"ride":
+				target=focus-Vector2(0,72)
+				width=1550
+			"board":
+				var move := view.progress(1.36,4.0)
+				target=(focus.lerp(trip.point(),0.39)-Vector2(0,108)).lerp(C.zone(11)+Vector2(458,-255),move)
+				width=lerpf(1688,1310,move)
+		center=center.lerp(target,amount)
+		span=lerpf(span,width,amount)
+	# 乘车到站后直接落在总闸，避免镜头横扫整座镇。
+	if is_on_shuttle and not trip.scene:
+		snap=true
+	is_on_shuttle=trip.scene!=null and trip.scene.id=="ride"
+	var weight := 1.0 if snap or is_new else 1.0-exp(-dt*(4.5 if trip.battle else 9.5))
+	var previous := camera+extent*0.5
+	extent=extent.lerp(Vector2(span,span*9.0/16.0),weight)
+	scale=C.SCREEN/extent
+	var follow_speed := 15.0 if trip.is_in_transit else 11.0
+	var pan := weight if trip.battle or is_new or snap else 1.0-exp(-dt*follow_speed)
+	camera=(previous.lerp(center,pan)-extent*0.5).clamp(Vector2.ZERO,C.SIZE-extent)
+	floor_layer.position=-camera
+	floor_shader.set_shader_parameter("phase",t)
+	floor_shader.set_shader_parameter("soften",0.19 if trip.battle else 0.075)
+	queue_redraw()
+
+func _draw_streets() -> void:
+	facades.in_frame.clear()
+	_bridges()
+	_millrace()
+	_railway()
+	var items := valley.town.visible(camera,extent)
+	_gates(items,valley.town)
+	items.sort_custom(func(a,b):return a.depth<b.depth)
+	for obj in items:
+		_prop(obj)
+
 func _draw() -> void:
+	if valley:
+		_draw_streets()
+		return
 	if not game:
 		return
 	var battle := game.fight
+	lights=game.run.lights
+	lit_at=game.lit_at
+	is_fair=game.run.is_fair
+	is_rushing=game.cooldowns.get("valve",0)>3
+	ground_focus=battle.hero.pos
+	cover_checks.clear()
+	for z in battle.enemies:
+		if z.is_awake and z.hp>0 and z.pos.distance_squared_to(ground_focus)<=720*720:
+			cover_checks.append(z.pos)
 	facades.in_frame.clear()
 	var items := []
 	if current_room<0:
@@ -138,6 +295,7 @@ func _draw() -> void:
 			if obj.depth<0:
 				_prop(obj)
 		_movable(items)
+		_roadside(items)
 		_revival()
 	else:
 		_boxes()
@@ -145,6 +303,8 @@ func _draw() -> void:
 	for z in battle.enemies:
 		if z.is_awake and VIEW.has_point(z.pos-camera-Vector2(0,30)):
 			items.append({"actor":z,"depth":z.pos.y})
+	if game.run.growth.rank("companion"):
+		items.append({"event":"companion","pos":battle.companion_pos(),"depth":battle.companion_pos().y})
 	items.append({"actor":battle.hero,"depth":battle.hero.pos.y})
 	items.sort_custom(func(a,b): return a.depth<b.depth)
 	ElementArt.preview(self,battle,camera)
@@ -154,8 +314,14 @@ func _draw() -> void:
 	for obj in items:
 		if obj.has("actor"):
 			_actor(obj.actor)
+		elif obj.has("event"):
+			_event_prop(obj)
 		elif obj.depth>=0:
 			_prop(obj)
+	if battle.guard.active():
+		_defense_ring(battle.guard.center-camera,battle.guard.kind,battle.guard.progress(),battle.guard.outside>0)
+	elif battle.guard.result=="defended" and not game.run.growth.pending.is_empty():
+		_defense_ring(game.plan.towers[game.run.growth.pending[0]]-camera,battle.guard.kind,1.0,false)
 	_markers()
 	_shots()
 	ElementArt.paint(self,battle,camera,art)
@@ -172,13 +338,13 @@ func _bridges() -> void:
 		var center := C.world(b[0],b[1])-camera
 		var size := C.world(b[2],b[3])
 		var box := Rect2(center-size/2,size)
-		if not VIEW.intersects(box.grow(380)):
+		if not Rect2(Vector2.ZERO,extent).grow(64).intersects(box.grow(380)):
 			continue
 		var is_wood: bool = b[1] in [393,521]
 		for j in range(64):
 			var p := center+Vector2(sin(j*14.5)*567,cos(j*3.5)*680)
 			var shine := sin(t*2.8+j*51)
-			if shine>0.6 and VIEW.has_point(p) and not box.has_point(p):
+			if shine>0.6 and Rect2(Vector2.ZERO,extent).grow(96).has_point(p) and not box.has_point(p):
 				_star(p,3.8+shine*2,Color(0.84,1,1,(shine-0.6)*2))
 		draw_rect(Rect2(box.position+Vector2(9,34),box.size),Color("0f424363"))
 		var count := ceili(size.x/(352.0 if is_wood else 760.0))
@@ -199,20 +365,38 @@ func _bridges() -> void:
 func _millrace() -> void:
 	var center := C.zone(7)-camera+Vector2(0,256)
 	var rect := Rect2(center-Vector2(879,0),Vector2(1758,131))
-	if not VIEW.intersects(rect):
+	if not Rect2(Vector2.ZERO,extent).grow(64).intersects(rect):
 		return
-	var running: bool = game.cooldowns.get("valve",0)>3.0
-	draw_texture_rect(WATER,rect,false)
+	var running: bool = is_rushing
+	draw_texture_rect(WATER,rect,false,Color("e6f3ea"))
+	# 工坊水渠两头与岸砖合拢，石缝下留一道阴影。压暗靠岸的水面。
+	for depth in 4:
+		draw_rect(Rect2(rect.position+Vector2(0,16),Vector2(rect.size.x,5+depth*5)),Color("17453b15"))
 	for j in 108:
 		var p := rect.position+Vector2(fposmod(float(j*53)+t*82,rect.size.x),fposmod(j*17.1,122)+5)
 		var alpha := 0.39+sin(j+t*2.7)*0.23
-		draw_line(p,p+Vector2(35 if running else 12,1),Color(0.81,1,1,alpha),3 if running else 2,true)
+		var length := minf(35 if running else 12,rect.end.x-p.x)
+		draw_line(p,p+Vector2(length,1),Color(0.81,1,1,alpha),3 if running else 2,true)
 	for y in [0,123]:
 		for j in range(0,1758,52):
 			var p := rect.position+Vector2(j,y)
 			draw_rect(Rect2(p,Vector2(51,20)),Color("8e7256"))
 			draw_rect(Rect2(p-Vector2(0,9),Vector2(51,18)),Color("e1be81").darkened(0.09*absf(sin(j))))
 			draw_line(p-Vector2(0,9),p+Vector2(51,-9),Color("fff4d5"),3)
+	for dir in [-1,1]:
+		var end := center+Vector2(dir*868,0)
+		for row in 4:
+			var stone := end+Vector2(-11,8+row*28)
+			draw_rect(Rect2(stone,Vector2(26,29)),Color("806747"))
+			draw_rect(Rect2(stone,Vector2(26,25)),Color("cead7e") if row%2 else Color("ddbf8b"))
+			draw_line(stone,stone+Vector2(25,0),Color("ffecc2"),2)
+		for edge in [0,1]:
+			var p := end+Vector2(-dir*(19+edge*14),34+edge*109)
+			_shadow(p,116,29,0.16)
+			art.sprite(self,"forest",7,p,83 if dir==1-edge*2 else 65)
+			art.sprite(self,"forest",4,p+Vector2(dir*26,6),79)
+			art.sprite(self,"forest",8+edge,p-Vector2(dir*58,1),49)
+	_shadow(center+Vector2(6,147),320,48,0.21)
 	draw_texture_rect(PLANKS,Rect2(center-Vector2(116,15),Vector2(232,170)),false,Color("f0e1cc"))
 	for dir in [-1,1]:
 		var side := center+Vector2(dir*116,0)
@@ -232,16 +416,19 @@ func _railway() -> void:
 		draw_rect(Rect2(0,y+dy,extent.x,10),Color("383c44"))
 		draw_rect(Rect2(0,y+dy,extent.x,4),Color("e2dcc7"))
 
-func _movable(items: Array) -> void:
+func _gates(items: Array, town: Town) -> void:
 	for key in ["latch","garden"]:
-		var point: Vector2 = game.town.movable[key]
-		if game.town.gates.has(key) and VIEW.has_point(point-camera):
+		var point: Vector2 = town.movable[key]
+		if town.gates.has(key) and Rect2(Vector2.ZERO,extent).grow(96).has_point(point-camera):
 			items.append({"art":"rail","index":4,"pos":point,"width":150.0,"depth":point.y,"shadow":true,"tint":Color.WHITE})
-	if not game.run.is_cart_moved and VIEW.has_point(game.town.movable.cart-camera):
-		var p: Vector2 = game.town.movable.cart
+	if town.gates.has("cart") and Rect2(Vector2.ZERO,extent).grow(96).has_point(town.movable.cart-camera):
+		var p: Vector2 = town.movable.cart
 		items.append({"art":"street","index":3,"pos":p,"width":168.0,"depth":p.y,"shadow":true,"tint":Color.WHITE})
+
+func _movable(items: Array) -> void:
+	_gates(items,game.town)
 	for bale in game.hay:
-		if (bale.cd==0 or bale.life>0) and VIEW.has_point(bale.pos-camera):
+		if (bale.cd==0 or bale.life>0) and Rect2(Vector2.ZERO,extent).grow(96).has_point(bale.pos-camera):
 			items.append({"art":"forest","index":12,"pos":bale.pos,"width":93.0,"depth":bale.pos.y,"shadow":true,"tint":Color.WHITE})
 
 func _shadow(p: Vector2, w: float, h: float, opacity := 0.22) -> void:
@@ -252,6 +439,17 @@ func _prop(item: Dictionary) -> void:
 	var pos: Vector2 = item.pos-camera
 	var w: float = item.width
 	var tint: Color = item.tint
+	if valley and valley.tale and item.has("repair_bridge") and (valley.story==2 or valley.tale.is_series and valley.story>2):
+		if item.repair_bridge==ValleyRun.Plan.bridge_for(valley.seed_value,2):
+			_repair_rail(item,pos,w)
+			return
+	if valley and item.depth<0 and item.art=="forest" and item.index in [10,11]:
+		# 地里的苗没有碰撞，给行走和捡物留出能看见脚底的垄沟。
+		w*=0.72
+		tint.a=0.63
+		if valley.battle:
+			var d: float=((item.pos-valley.point())/valley.Field.RADIUS).length()
+			tint.a*=lerpf(0.18,1.0,smoothstep(0.52,1.12,d))
 	var name_id: String=item.art+"-"+str(item.index)
 	var sheet: String=item.art
 	var index: int=item.index
@@ -265,7 +463,7 @@ func _prop(item: Dictionary) -> void:
 	if item.shadow:
 		_shadow(pos+Vector2(w*0.03,-w*0.035),w*0.93,minf(w*0.31,124.0))
 	if item.depth>0:
-		var rel := game.fight.hero.pos-camera-pos
+		var rel := ground_focus-camera-pos
 		var height: float
 		if detailed:
 			height=w*facades.faces[name_id].ratio
@@ -275,17 +473,18 @@ func _prop(item: Dictionary) -> void:
 		if rel.y<=0 and rel.y>-height-18 and absf(rel.x)<w*0.52+12:
 			tint.a=0.20
 		elif height>94 and w>84:
-			for z in game.fight.enemies:
-				if not z.is_awake or z.hp<=0 or z.pos.distance_squared_to(game.fight.hero.pos)>720*720:
-					continue
-				var offset := z.pos-camera-pos
+			for enemy_pos in cover_checks:
+				var offset := enemy_pos-camera-pos
 				if offset.y<=0 and offset.y>-height+8 and absf(offset.x)<w*0.48:
 					tint.a=0.38
 					break
-	if item.art=="major" and item.index in [4,5,8] and not game.run.is_fair:
+	if item.art=="major" and item.index in [4,5,8] and not is_fair:
 		tint*=Color("c2cad8")
-	if item.art=="decor" and item.index==3 and game.run.lights.has(4):
+	if item.art=="decor" and item.index==3 and lights.has(4):
 		pos.x+=sin(pos.x*0.007+t*2.6)*5
+	if name_id=="major-4" and is_fair:
+		wheel.draw(self,art,pos,w,maxf(0,t-lit_at.get(9,0.0)),tint)
+		return
 	if detailed:
 		facades.draw(self,name_id,pos,w,tint)
 	else:
@@ -297,21 +496,46 @@ func _rotor(id: int, axle: Vector2, radius: float, angle: float, tint: Color) ->
 	facades.draw(self,"moving-"+str(id),Vector2(0,radius),radius*2,tint)
 	draw_set_transform(Vector2.ZERO)
 
+# 旧桥两侧暂用绳子拦住缺口。递对木板后在同一段栏杆上补齐，碰撞始终保留。
+func _repair_rail(rail: Dictionary, p: Vector2, w: float) -> void:
+	var row: int=rail.repair_row
+	var count := 2 if valley.story>2 or valley.stage>4 else (valley.tale.step if valley.stage==4 else 0)
+	var lift := 0.0
+	if count>row:
+		if row==1 and valley.scene and valley.scene.id=="rails":
+			lift=1-valley.scene.progress(0.14+rail.plank*0.36,0.6+rail.plank*0.36)
+		elif row==0 and valley.stage==4 and valley.story==2:
+			lift=smoothstep(0,0.26,valley.door_time)
+		art.sprite(self,"moving",5,p-Vector2(0,40*lift),w,Color(1,1,1,1-lift*0.55))
+		return
+	var edge := Vector2((w-4)*0.5,0)
+	for post in [p-edge,p+edge]:
+		draw_line(post,post-Vector2(0,55),Color("6f4428"),9,true)
+		draw_circle(post-Vector2(0,55),5,Color("d3aa75"))
+	var rope := PackedVector2Array([p-edge-Vector2(0,47),p-Vector2(0,36),p+edge-Vector2(0,47)])
+	draw_polyline(rope,Color("754527"),8,true)
+	draw_polyline(rope,Color("f4d99e"),4,true)
+	if valley.stage==4:
+		var board := p-Vector2(0,30)
+		var ink := Art.GOLD if row==count else Color("f2e2c9")
+		art.panel(self,Rect2(board-Vector2(25,22),Vector2(50,48)),Color("704124"),8,ink,3)
+		art.label(self,str(rail.plank+1),board+Vector2(0,12),32,ink,true)
+
 func _machinery(item: Dictionary, p: Vector2, w: float, tint: Color) -> void:
-	if item.art=="street" and item.index==8 and game.run.lights.has(5):
-		var clock: float=t-game.lit_at.get(5,-50.0)
+	if item.art=="street" and item.index==8 and lights.has(5):
+		var clock: float=t-lit_at.get(5,-50.0)
 		if clock>fposmod(item.pos.x*0.004,1.8):
 			_halo(p+Vector2(0.216,-0.99)*w,18,tint.a)
-	if item.art=="shops" and game.run.lights.has(5):
-		var clock: float=t-game.lit_at.get(5,-50.0)
+	if item.art=="shops" and lights.has(5):
+		var clock: float=t-lit_at.get(5,-50.0)
 		if clock>fposmod(item.pos.x*0.004,2.2):
 			for side in [-1,1]:
 				_halo(p+Vector2(side*0.214,-0.28)*w,31,tint.a*0.72)
 	if item.art=="moving" and item.index==0:
-		var angle := t*0.85 if game.run.lights.has(4) else 0.03*sin(t*1.3)
+		var angle := t*0.85 if lights.has(4) else 0.03*sin(t*1.3)
 		_rotor(1,p+Vector2(0,-0.667)*w,w*0.61,angle,tint)
 	elif item.art=="buildings" and item.index==2:
-		var speed := 0.95 if game.run.lights.has(7) or game.cooldowns.get("valve",0)>3 else 0.0
+		var speed := 0.95 if is_rushing or lights.has(7) and not (valley and valley.scene and valley.scene.id=="stream") else 0.0
 		for side in [-1,1]:
 			_rotor(2,p+Vector2(side*0.298,-0.142)*w,w*0.15,t*speed,tint)
 			if speed>0:
@@ -319,27 +543,14 @@ func _machinery(item: Dictionary, p: Vector2, w: float, tint: Color) -> void:
 					var phase := fposmod(t*1.8+j*0.41,1.0)
 					var drop := p+Vector2(side*0.298,-0.035)*w+Vector2(sin(j*4)*48+phase*51,-sin(phase*PI)*32+phase*14)
 					draw_circle(drop,2.7,Color(0.85,1,1,tint.a*sin(phase*PI)),true,-1,true)
-	elif item.art=="buildings" and item.index==1 and game.run.lights.has(5):
+	elif item.art=="buildings" and item.index==1 and lights.has(5):
 		var dial := p+Vector2(0,-w*0.46)
 		_halo(dial,w*0.12,tint.a*0.52)
 		for k in [-1,1]:
-			if t-game.lit_at.get(5,-50.0)>0.65+k*0.39:
+			if t-lit_at.get(5,-50.0)>0.65+k*0.39:
 				_halo(p+Vector2(k*0.31,-0.47)*w,15,tint.a)
 		for j in 12:
 			_star(dial+Vector2.RIGHT.rotated(TAU*j/12.0)*w*0.13,3.4+2*sin(t*4+j),Color("fffac1"))
-	elif item.art=="major" and item.index==4 and game.run.is_fair:
-		var axle := p+Vector2(0,-w*0.607)
-		_halo(axle,w*0.15,0.7)
-		for k in 7:
-			var a := TAU*k/7+t*0.49-PI/2
-			var star := axle+Vector2.RIGHT.rotated(a)*w*0.342
-			_star(star,11.5,Color("fffda5"))
-			draw_line(axle,star,Color("fff0af8f"),1.8,true)
-		for j in 48:
-			var dot := axle+Vector2.RIGHT.rotated(TAU*j/48.0)*w*0.342
-			var phase := 0.5+sin(t*4-j*0.35)*0.5
-			draw_circle(dot,8.0+phase*4,Color(1,0.9,0.31,0.12+0.15*phase))
-			draw_circle(dot,3.0+phase*2,Color("fffddd"))
 	elif item.art=="major" and item.index==0:
 		for j in 13:
 			var phase := fmod(j*0.22+t*0.81,1.0)
@@ -377,7 +588,7 @@ func _revival() -> void:
 				if not is_mill:
 					var index := first+j
 					p.y=index*24+sin(index*31.0)*18
-					p.x=(C.river_x(p.y/15)+(1 if index%2 else -1)*(24+5*sin(index*0.64)))*25
+					p.x=(C.river_x(p.y/C.SCALE.y)+(1 if index%2 else -1)*(24+5*sin(index*0.64)))*C.SCALE.x
 				var phase := j if is_mill else first+j
 				p+=Vector2(sin(t*1.1+phase*73)*21,-26+sin(t*1.43+phase)*21)-camera
 				if VIEW.has_point(p):
@@ -425,7 +636,12 @@ func _actor(a: Actor) -> void:
 		return
 	if a.chill>0:
 		tint=Color("85c5ff")
-	art.person(self,a,p,h,tint)
+	if a.is_leader and game.run.story==Stories.APPLES:
+		Art.figure(self,7,p,h,tint)
+	else:
+		art.person(self,a,p,h,tint)
+	if a.is_leader:
+		_tag(Stories.BOSSES[game.run.story],p-Vector2(0,h+34))
 	if a.mark>0:
 		_star(p-Vector2(0,h+20),12+sin(t*14)*3,ElementArt.BOLT)
 	if a.burn>0:
@@ -478,9 +694,18 @@ func _danger(z: Actor) -> void:
 
 func _shots() -> void:
 	var info := game.run.hero()
+	var f := game.fight
+	if game.run.growth.rank("orbit"):
+		for side in [-1,1]:
+			var point := f.orbit_pos(side)
+			if f.map.can_see(f.hero.pos,point):
+				art.item(self,info.icon,point-camera-Vector2(0,36),f.shot_size()*1.25,t*12)
 	for shot in game.fight.shots:
 		var v: Vector2 = shot.velocity.normalized()
 		var p: Vector2 = shot.pos-camera-Vector2(0,game.fight.hero.height*0.45)
+		if game.run.hero_id==3:
+			ElementArt.moon(self,art,p,v,f.shot_size())
+			continue
 		for j in range(1,6):
 			draw_circle(p-v*float(j*9),12.0-j*1.75,Color(Color(info.color),0.54-j*0.08))
 		art.item(self,info.icon,p,game.fight.shot_size(),shot.age*14 if info.icon!=2 else 0.0)
@@ -516,7 +741,7 @@ func _particles() -> void:
 func _move_fairy(dt: float, snap: bool) -> void:
 	var f := game.fight
 	var p := f.hero.pos
-	is_guarding=game.stage>=0 and not game.is_paused_wave or f.enemies.any(func(z):return z.is_awake and z.hp>0 and z.pos.distance_to(p)<238)
+	is_guarding=f.guard.active() or game.stage>=0 and not game.is_paused_wave or f.enemies.any(func(z):return z.is_awake and z.hp>0 and z.pos.distance_to(p)<238)
 	var goal := game.next_point
 	if is_guarding or game.is_blocked or game.guide.is_empty():
 		goal=p+Vector2(-94 if f.hero.face.x>=0 else 94,-72)
@@ -651,6 +876,8 @@ func _markers() -> void:
 			if battle.hero.pos.distance_to(game.town.back_doors[j])<202:
 				_tag("侧门",side-Vector2(0,31),Color("87fef4"))
 	for id in C.STATIONS+[9]:
+		if game.run.story!=Stories.TRAIN and not game.run.lights.has(id):
+			continue
 		var corner: Vector2 = game.town.devices[id]-camera
 		if not VIEW.has_point(corner):
 			continue
@@ -681,3 +908,117 @@ func _markers() -> void:
 		for j in C.RUINS.size():
 			var p: Vector2 = C.zone(6)+C.RUINS[j]-camera
 			_tag("已亮" if game.run.lanterns>j else str(j+1),p-Vector2(0,186),Color("bcfffe") if game.run.lanterns>=j else Art.CREAM)
+
+func _defense_ring(center: Vector2, kind: int, progress: float, is_outside: bool) -> void:
+	var color: Color=Growth.COLORS[kind]
+	var start := -PI/2
+	var finish := start+TAU*progress
+	var r := Defense.RADIUS.x
+	var width := 5+13*progress
+	draw_set_transform(center,0,Defense.RADIUS/r)
+	draw_arc(Vector2.ZERO,r,0,TAU,144,Color(Art.INK,0.7),12,true)
+	draw_arc(Vector2.ZERO,r,0,TAU,144,Color(color,0.48),4,true)
+	if progress>0:
+		var segments := maxi(3,ceili(144*progress))
+		draw_arc(Vector2.ZERO,r,start,finish,segments,Art.INK,width+4,true)
+		draw_arc(Vector2.ZERO,r,start,finish,segments,color,width,true)
+		draw_arc(Vector2.ZERO,r-0.16*width,start,finish,segments,Color("ffffd5cf"),0.23*width,true)
+	if is_outside:
+		draw_arc(Vector2.ZERO,r+17,0,TAU,144,Color(1,0.31,0.22,0.67+0.3*sin(9*t)),5,true)
+	draw_set_transform(Vector2.ZERO)
+	for i in 24:
+		var p := center+Vector2.UP.rotated(i*TAU/24)*Defense.RADIUS
+		if i<24*progress:
+			_star(p,7+2*sin(t*4+i),Art.CREAM)
+		else:
+			draw_circle(p,3.1,color)
+	var end := center+Vector2.RIGHT.rotated(finish)*Defense.RADIUS
+	draw_circle(end,17,Art.INK,true,-1,true)
+	draw_circle(end,14,color,true,-1,true)
+	_star(end,18+sin(5*t)*3,Color.WHITE)
+
+func _roadside(items: Array) -> void:
+	var guard := game.fight.guard
+	if guard.active():
+		draw_set_transform(guard.center-camera,0,Defense.RADIUS/Defense.RADIUS.x)
+		draw_circle(Vector2.ZERO,Defense.RADIUS.x,Color(Growth.COLORS[guard.kind],0.085))
+		draw_set_transform(Vector2.ZERO)
+	var here := C.orchard_start()+Stories.KEEP
+	if VIEW.has_point(here-camera):
+		items.append({"event":"keeper","pos":here,"depth":here.y})
+	for i in game.crates.size():
+		var p := game.crates[i]
+		if VIEW.has_point(p-camera) and i not in game.run.growth.broken:
+			items.append({"event":"crate","pos":p,"depth":p.y})
+	for i in game.plan.towers.size():
+		var p := game.plan.towers[i]
+		if VIEW.has_point(p-camera):
+			items.append({"event":"tower","pos":p,"depth":p.y,"index":i})
+	if game.run.story!=Stories.TRAIN and game.stage<0:
+		var p := game.plan.points[game.run.chapter]
+		if VIEW.has_point(p-camera):
+			items.append({"event":"task","pos":p,"depth":p.y})
+	if game.escorting() and VIEW.has_point(game.follower-camera):
+		items.append({"event":"escort","pos":game.follower,"depth":game.follower.y-1})
+
+func _event_prop(obj: Dictionary) -> void:
+	var p: Vector2=obj.pos-camera
+	var run := game.run
+	var f := game.fight
+	var guard := f.guard
+	var faded: bool= absf(f.hero.pos.x-obj.pos.x)<60 and f.hero.pos.y<=obj.pos.y and f.hero.pos.y>obj.pos.y-146
+	var tint := Color(1,1,1,0.38) if faded else Color.WHITE
+	var bob := 5*sin(t*3.2)
+	match obj.event:
+		"companion":
+			if run.hero_id in [1,2]:
+				Art.figure(self,run.hero_id+3,p-Vector2(0,22+bob if run.hero_id==2 else 0),93 if run.hero_id==1 else 83,tint)
+			else:
+				art.person(self,f.hero,p,82,Color(0.58,0.94,1,0.65))
+		"keeper":
+			_shadow(p,80,22)
+			Art.figure(self,0,p,125,tint)
+			_tag("守望爷爷",p-Vector2(0,137))
+		"crate":
+			_shadow(p,81,22)
+			art.sprite(self,"street",4,p,73,tint)
+			_star(p-Vector2(0,86+bob),8,Art.GOLD)
+		"tower":
+			var i: int=obj.index
+			var kind := run.growth.kind(i)
+			var color: Color=Growth.COLORS[kind]
+			var done := i in run.growth.defended
+			_shadow(p,124,33)
+			if done or i==guard.index:
+				var height := 111.0 if done else 156.0
+				var tone := Color("b6bbac") if done else (Color(1.6,0.6,0.52) if guard.flash>0 else Color.WHITE)
+				Art.figure(self,kind+1,p,height,tint*tone)
+				if done:
+					_tag("已守住",p-Vector2(0,129),Color("b4efc8"))
+				else:
+					art.panel(self,Rect2(p.x-62,p.y-176,124,15),Art.INK,6)
+					art.panel(self,Rect2(p.x-59,p.y-173,118.0*guard.hp/guard.maximum,9),color,4)
+			else:
+				draw_texture_rect(shadow,Rect2(p-Vector2(122,145),Vector2(244,212)),false,Color(color,0.63+0.12*sin(t*3)))
+				Art.casket(self,p,111,false,false)
+				Art.figure(self,kind+1,p-Vector2(0,82+bob),60)
+				_tag("%s  %d 秒"%[Growth.TITLES[kind],Growth.SECONDS[kind]],p-Vector2(0,163),color)
+				for j in 7:
+					var phase := fposmod(t*0.52+j*0.39,1.0)
+					_star(p+Vector2(sin(j*8.1+t)*72,-phase*113),2+6*sin(phase*PI),color)
+		"task","escort":
+			var chapter := run.chapter
+			var follows: bool=obj.event=="escort"
+			if follows or chapter<game.plan.points.size()-1:
+				if run.story==Stories.APPLES:
+					art.sprite(self,"market",2,p,128 if follows or chapter==2 else 83,tint)
+				elif run.story==Stories.BRIDGE and (follows or chapter==1):
+					Art.figure(self,6,p,98,tint)
+				elif run.story==Stories.CLOCK:
+					art.item(self,[10,12,10][chapter],p-Vector2(0,47+bob),81)
+				elif run.story!=Stories.PARK or chapter in [0,3]:
+					Art.casket(self,p,98,true,false)
+			if not follows:
+				var title: String=Stories.LABELS[run.story][chapter]
+				_tag(title,p-Vector2(0,139),Art.GOLD)
+				_star(p-Vector2(0,102+bob),15,Art.GOLD)

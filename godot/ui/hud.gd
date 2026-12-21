@@ -1,5 +1,7 @@
 extends Node2D
 
+const TripPlan := preload("res://game/expedition/plan.gd")
+const Tale := preload("res://game/expedition/tale.gd")
 const C := preload("res://game/catalog.gd")
 const Art := preload("res://ui/art.gd")
 const Game := preload("res://game/adventure.gd")
@@ -7,7 +9,9 @@ const Actor := preload("res://game/actor.gd")
 const Journey := preload("res://game/journey.gd")
 const Guide := preload("res://game/guide.gd")
 const Book := preload("res://ui/handbook.gd")
+const Finale := preload("res://ui/finale.gd")
 const Growth := preload("res://game/growth.gd")
+const Stories := preload("res://game/stories.gd")
 const ELEMENTS := preload("res://art/guide/elements.webp")
 const GIFTS := preload("res://art/guide/gifts.webp")
 const EXTRAS := [preload("res://art/guide/thunder.webp"),preload("res://art/guide/snow.webp"),
@@ -22,6 +26,7 @@ const INK := Color("183634")
 const OFFSET := Vector2(72,3)
 const FRAME := Rect2(-OFFSET,C.SCREEN)
 const TOWN_RECT := Rect2(30,67,900,600)
+const TOWER_START := 30 # 十二个街区和十八栋房屋排在塔标之前。
 const CARD_POS := [Vector2(118,160),Vector2(612,160),Vector2(118,364),Vector2(612,364)]
 var art: Art
 var game: Game
@@ -31,8 +36,16 @@ var guide: Guide
 var volumes := {"voice":95,"music":75,"fx":75}
 var since := 0.0
 var cover: Texture2D
+var is_expedition := false
+var has_trip := false
+var has_old_trip := false
+var has_chapter := false
+var has_campaign := false
+var trip_error := false
 var saved := {}
 var best := {}
+var completed: Array[int] = []
+var archive_index := 0
 var slots := []
 var cursor := 0
 var selection := 0
@@ -41,12 +54,15 @@ var is_muted := false
 var error := ""
 var hover := ""
 var map_id := 0
+var map_positions := {}
+var map_targets := []
 var fade := 0.0
 var time := 0.0
 var portraits := []
 var is_bad_save := false
 var saved_hint := 0.0
 var ending: Texture2D
+var finale := Finale.new()
 var indoor_map: Texture2D
 var indoor_id := -1
 
@@ -76,8 +92,15 @@ func screen(value: String) -> void:
 	hover=""
 	slots.clear()
 	if value=="map":
+		map_positions.clear()
+		map_targets=range(TOWER_START)
+		for i in game.plan.towers.size():
+			if i not in game.run.growth.defended:
+				map_targets.append(TOWER_START+i)
 		map_id=game.goal_id+12 if game.is_home_goal else game.goal_id
-	if value=="win" and not ending:
+		if game.tower_goal>=0 and TOWER_START+game.tower_goal in map_targets:
+			map_id=TOWER_START+game.tower_goal
+	if value=="win" and game.run.story==Stories.TRAIN and not ending:
 		ending=load("res://art/ending.webp")
 	if value=="help":
 		cursor=chapter
@@ -93,7 +116,7 @@ func at(point: Vector2) -> String:
 
 func selected() -> String:
 	if mode=="map":
-		return "mark"+str(map_id)
+		return "tower"+str(map_id-TOWER_START) if map_id>=TOWER_START else "mark"+str(map_id)
 	if slots.is_empty():
 		return ""
 	return slots[clampi(cursor,0,slots.size()-1)].id
@@ -101,7 +124,7 @@ func selected() -> String:
 func navigate(x: int, y: int) -> void:
 	hover=""
 	if mode=="map":
-		map_id=posmod(map_id+x+y*3,30)
+		map_id=map_targets[posmod(map_targets.find(map_id)+x+y*3,map_targets.size())]
 	elif mode=="choose":
 		var delta := x+2*y
 		if cursor==4:
@@ -145,8 +168,13 @@ func _draw() -> void:
 	match mode:
 		"title": _title()
 		"choose": _choose()
+		"stories": _stories()
 		"play": _playing()
 		"map": _map()
+		"film":
+			_film()
+			return
+		"archive": _archive()
 		"win": _end_card()
 		"help": _book()
 		"cards": _cards()
@@ -174,30 +202,63 @@ func _title() -> void:
 	_text("祥  周  镇",258,158,30,GOLD,true)
 	draw_line(Vector2(127,178),Vector2(388,178),EDGE,1.5)
 	_text("右江河谷",258,257,74,PAPER,true,3)
-	_text("赶上末班车",258,307,25,MINT,true)
-	var y := 321
-	if not saved.is_empty():
-		_button("continue","继续冒险",Rect2(104,y,307,57),true)
-		var who: String = C.HEROES[int(saved.hero)].name
-		_text(who+"　在"+C.ZONES[int(saved.checkpoint)][0],258,y+84,18,MINT,true)
-		y+=93
-	_button("new","新的冒险" if not saved.is_empty() else "开始冒险",Rect2(104,y,307,56),saved.is_empty())
-	_button("help","怎么玩",Rect2(104,y+68,151,52))
-	_button("options","声音",Rect2(265,y+68,146,52))
-	if not OS.has_feature("web"):
-		_button("quit","退出游戏",Rect2(104,y+130,307,49))
-	if not best.is_empty() and best.has("seconds"):
-		_text("最快通关  "+clock(best.seconds),258,639,18,GOLD,true)
+	_text("今天去哪儿冒险？",258,299,22,MINT,true)
+	if has_trip:
+		var label := "继续主线" if has_campaign else "继续单章"
+		_button("carry","继续冒险" if has_old_trip else label,Rect2(104,326,307,58),true)
+		if has_chapter and has_campaign:
+			_button("carry_chapter","继续单章",Rect2(104,398,148,51))
+			_button("venture","新的冒险",Rect2(263,398,148,51))
+		else:
+			_button("venture","新的冒险",Rect2(104,398,307,51))
 	else:
-		_text("选一位家人，一起去点亮小镇",258,639,17,Color("daecd3"),true)
+		_button("venture","开始冒险",Rect2(104,339,307,62),true)
+		_text("走进小镇，帮乡亲们解围",258,444,19,MINT,true)
+	_button("guidebook","怎么玩",Rect2(104,477,151,51))
+	_button("options","声音",Rect2(265,477,146,51))
+	if not completed.is_empty():
+		_button("archive","重看结局",Rect2(104,561,307 if OS.has_feature("web") else 151,47))
+	if not OS.has_feature("web"):
+		_button("quit","退出游戏",Rect2(104 if completed.is_empty() else 265,561,307 if completed.is_empty() else 146,47))
+	if trip_error:
+		_text("冒险存档打不开，重开前会提醒你",258,639,17,GOLD,true)
+	else:
+		_text("自动普攻，自己决定何时放大招",258,639,17,Color("daecd3"),true)
 	var hint := _key("方向键选择    回车确认    F 全屏","十字键选择    A 确认")
 	_hint(hint,Vector2(258,706))
+
+func _archive() -> void:
+	_backdrop()
+	_box(Rect2(50,75,417,597),Color("0c2d2bef"),26)
+	_box(Rect2(61,86,395,575),Color.TRANSPARENT,21,Color("d6c98796"))
+	_text("重看结局",258,161,40,GOLD,true)
+	var y := 362-(completed.size()-1)*35
+	for story in completed:
+		_button("watch"+str(story),Stories.TITLES[story],Rect2(93,y,330,57))
+		y+=70
+	_button("back","返回首页",Rect2(104,577,307,53))
+
+func _film() -> void:
+	# 影片铺满视口。跳过键和字幕不遮住故事中心，也不露出战斗按钮。
+	var skip := Rect2(1093,25,143,44)
+	var highlighted := hover=="skip_film"
+	slots.append({"id":"skip_film","rect":skip})
+	_box(skip,Color("143435dd") if highlighted else Color("0b1a2b97"),21,GOLD if highlighted else Color("fff2d455"))
+	_text(_key("Esc  跳过","B  跳过"),skip.get_center().x,54,19,PAPER,true)
+	if not guide or guide.current.is_empty():
+		return
+	var who := Guide.Lines.speaker(guide.current)
+	var name_text: String="爷爷" if who==-2 else ("精灵" if who==-1 else C.HEROES[who].name)
+	var line: String=Guide.Lines.TEXT[guide.current]
+	var left := 600-(art.width(name_text,23)+20+art.width(line,29))*0.5
+	_text(name_text,left,698,23,GOLD,false,7)
+	_text(line,left+art.width(name_text,23)+20,698,29,Color.WHITE,false,7)
 
 func _choose() -> void:
 	_backdrop()
 	draw_rect(FRAME,Color("0c2022bf"))
 	_text("这次谁去冒险？",600,92,46,PAPER,true,5)
-	_text("一路上都用这位家人的武器和大招",600,128,20,MINT,true)
+	_text("靠近敌人会自动攻击，按一下就能放大招" if is_expedition else "一路上都用这位家人的武器和大招",600,128,20,MINT,true)
 	for i in 4:
 		var origin: Vector2 = CARD_POS[i]
 		var rect := Rect2(origin,Vector2(470,182))
@@ -213,15 +274,77 @@ func _choose() -> void:
 		avatar.stride=fmod(time*1.65,1)
 		art.person(self,avatar,origin+Vector2(95 if i==0 else 83,160),141)
 		art.item(self,h.icon,origin+Vector2(423,47),45)
-		_text(h.name+"    "+h.weapon,origin.x+156,origin.y+51,27,color)
-		_text("生命 %d    伤害 %d    %.2f 秒" % [h.hp,h.power,h.gap],origin.x+156,origin.y+86,18,color)
-		_text(h.skill+"    "+str(h.cd)+" 秒",origin.x+156,origin.y+120,21,sub)
-		_text(h.tip,origin.x+156,origin.y+151,17,color)
+		_text(h.name+"    "+(["飞来骨","雪花镖","火球","圆月弯刀"][i] if is_expedition else h.weapon),origin.x+156,origin.y+51,27,color)
+		_text(("生命 %d    移速 %d" % [h.hp,h.speed]) if is_expedition else "生命 %d    伤害 %d    %.2f 秒" % [h.hp,h.power,h.gap],origin.x+156,origin.y+86,18,color)
+		_text(h.skill+"    "+str(TripPlan.COOLDOWNS[i] if is_expedition else h.cd)+" 秒",origin.x+156,origin.y+120,21,sub)
+		_text(["飞来骨折返引雷","冰屑溅射，冻住追兵","火球爆开，点燃一片","推开追兵，撞墙增伤"][i] if is_expedition else h.tip,origin.x+156,origin.y+151,17,color)
 	_button("go","出发",Rect2(452,595,296,59),true)
 	_button("back","返回",Rect2(42,34,105,43))
 	if guide.current!="":
 		return
 	_text(_key("方向键换人    回车出发    Esc 返回","十字键换人    A 出发    B 返回"),600,701,19,PAPER,true,4)
+
+func _stories() -> void:
+	_backdrop()
+	draw_rect(FRAME,Color("0a221f9f"))
+	if is_expedition:
+		_family_story()
+		return
+	var chosen := int(hover.trim_prefix("story")) if hover.begins_with("story") else mini(cursor,4)
+	_box(Rect2(63,71,1074,584),Color("10322ef5"),28)
+	_text("今天想帮谁？",277,153,39,GOLD,true)
+	Art.figure(self,0,Vector2(272,478+2*sin(time*2.6)),290)
+	_text("守望爷爷",273,521,25,PAPER,true)
+	_text("沿着镇里的路走，随时能进屋。",273,563,19,MINT,true)
+	_text("走到出事的地方，原地帮忙。" if is_expedition else "想学新招，就去守路边的塔。",273,597,19,MINT,true)
+	for i in Stories.TITLES.size():
+		var box := Rect2(485,100+107*i,616,97)
+		var hot := chosen==i and hover!="choose" and (cursor<5 or hover.begins_with("story"))
+		slots.append({"id":"story"+str(i),"rect":box})
+		_box(box,Color("ffedc3") if hot else Color("204942"),15,GOLD if hot else EDGE)
+		var col := INK if hot else PAPER
+		var sub := Color("835127") if hot else MINT
+		art.item(self,[5,12,6,10,11][i],box.position+Vector2(50,47),56)
+		_text(Stories.TITLES[i],580,box.position.y+40,26,col)
+		_text(Stories.GOALS[i],580,box.position.y+74,18,sub)
+		for j in 5:
+			draw_circle(Vector2(991+j*20,box.position.y+31),6,sub if j<=i else Color(sub,0.21))
+		_text(("%d 关"%[5,5,6,6,8][i]) if is_expedition else ["轻松","简单","普通","困难","挑战"][i],1031,box.position.y+74,18,sub,true)
+	_button("choose","返回",Rect2(-28,14,104,42))
+	if guide.current=="":
+		_text(_key("上下选故事　回车出发　R 重听","十字键选故事　A 出发　按右摇杆重听"),600,708,20,PAPER,true,4)
+
+func _family_story() -> void:
+	_box(Rect2(48,61,1104,615),Color("10322ef7"),26)
+	_text(Tale.TITLE,281,142,40,GOLD,true)
+	Art.figure(self,0,Vector2(276,373+2*sin(time*2.6)),209)
+	_text("雨停了。先去果园帮爷爷，",278,422,21,PAPER,true)
+	_text("再接大家一起回家吃团圆饭。",278,458,21,PAPER,true)
+	_button("campaign","从头玩完五章",Rect2(109,497,340,66),true)
+	_text("沿路能进屋，也能回头找宝箱。",280,612,18,MINT,true)
+	draw_line(Vector2(493,101),Vector2(493,631),EDGE,1.5)
+	_text("单章重玩",541,123,26,GOLD)
+	_text("单章另存，随时能回主线",854,121,18,MINT)
+	for i in 5:
+		var rect := Rect2(534,150+98*i,570,86)
+		var id := "story"+str(i)
+		var is_hot := hover==id or hover=="" and cursor==slots.size()
+		slots.append({"id":id,"rect":rect})
+		_box(rect,PAPER if is_hot else Color("204942"),13,GOLD if is_hot else EDGE)
+		var picture := rect.position+Vector2(47,43)
+		match i:
+			0: Art.objective(self,0,picture,64)
+			1: Art.objective(self,1,picture,57)
+			2: Art.objective(self,4,picture,63)
+			3: Art.festival(self,9,picture+Vector2(0,32),64)
+			4: art.item(self,11,picture,56)
+		_text("第"+"一二三四五"[i]+"章   "+Tale.TITLES[i],622,rect.position.y+34,23,INK if is_hot else PAPER)
+		_text(Tale.GOALS[i],622,rect.position.y+66,18,Color("755123") if is_hot else MINT)
+		if i in completed:
+			_text("已完成",1046,rect.position.y+35,16,INK if is_hot else GOLD,true)
+	_button("choose","返回",Rect2(-28,12,104,42))
+	if guide.current=="":
+		_text(_key("上下选故事　回车出发","十字键选故事　A 出发"),600,719,19,PAPER,true,4)
 
 static func clock(seconds: float) -> String:
 	return "%02d:%02d" % [int(seconds)/60,int(seconds)%60]
@@ -249,7 +372,13 @@ func _caption() -> void:
 	var center := Vector2(824 if mode=="title" else 600,y)
 	var rect := Rect2(center-Vector2(w*0.5,26),Vector2(w,52))
 	_box(rect,Color("102d2bf5"),25,Color("f9ce73"))
-	Art.companion(self,rect.position+Vector2(29,24),51)
+	var speaker := Guide.Lines.speaker(guide.current)
+	if speaker==-2:
+		Art.figure(self,0,rect.position+Vector2(30,49),48)
+	elif speaker>=0:
+		art.person(self,portraits[speaker],rect.position+Vector2(29,48),47)
+	else:
+		Art.companion(self,rect.position+Vector2(29,24),51)
 	_text(message,rect.position.x+62,y+size*0.34,size,PAPER)
 	if key_width>0:
 		var key_rect := Rect2(rect.end.x-key_width-12,y-16,key_width,32)
@@ -272,12 +401,8 @@ func _playing() -> void:
 	_box(Rect2(-28,60,249,12),Color("020f16"),6,Color.TRANSPARENT)
 	if f.hero.hp>0:
 		_box(Rect2(-27,61,247.0*f.hero.hp/f.hero.maximum,10),Color("ff7661") if f.hero.hp>30 else Color("f5ad42"),4,Color.TRANSPARENT)
-	_text("%d 级"%g.level,-28,99,17,GOLD)
-	_box(Rect2(19,87,142,7),Color("020f16"),3,Color.TRANSPARENT)
-	if g.xp or g.level==Growth.MAX_LEVEL:
-		var fraction := 1.0 if g.level==Growth.MAX_LEVEL else float(g.xp)/g.threshold()
-		_box(Rect2(19,87,142*fraction,7),MINT,3,Color.TRANSPARENT)
-	_text("满级" if g.level==Growth.MAX_LEVEL else "%d/%d" % [g.xp,g.threshold()],194,97,15,MINT,true)
+	_text("守住 %d 座塔"%g.defended.size(),-28,98,17,GOLD)
+	_text("攻击 %d"%f.power(),151,98,17,MINT)
 	var place: String = C.HOUSES[game.room_id][0] if game.room_id>=0 else C.ZONES[game.zone][0]
 	_text(place,-39,137,18,PAPER,false,4)
 	if saved_hint>0:
@@ -285,7 +410,9 @@ func _playing() -> void:
 	var subtitle := game.next_hint()
 	if game.stage>=0 and not game.is_paused_wave:
 		subtitle=C.ZONES[game.stage][3]
-	elif not game.is_blocked and game.route_length>=125:
+		if run.story!=Stories.TRAIN:
+			subtitle=["保护果车，绕开贪吃怪","踩金钟，打断鼓声","别让追兵冲过桥","躲开红圈，击退追兵"][run.story]
+	elif not f.guard.active() and not game.is_blocked and game.route_length>=125:
 		subtitle+="　去"+game.target_name()+"  %d 米"%ceili(game.route_length/100.0)
 	if game.stage==11 and not game.is_paused_wave:
 		for z in f.enemies:
@@ -303,14 +430,20 @@ func _playing() -> void:
 			_box(Rect2(385,104,430.0*z.hp/z.maximum,20),Color("dc5c4f"),8,Color.TRANSPARENT)
 			_text("大脚怪   "+str(z.hp),600,120,17,PAPER,true,3)
 	_box(Rect2(370,17,460,76))
-	_text(game.objective(),600,48,22,GOLD,true)
+	_text(game.objective(),600,48,22,Growth.COLORS[f.guard.kind] if f.guard.active() else GOLD,true)
 	_text(subtitle,600,77,18,MINT,true)
+	if f.guard.active():
+		var guard := f.guard
+		_box(Rect2(406,100,388,29),Art.DARK,12)
+		_box(Rect2(410,104,380.0*guard.hp/guard.maximum,21),Growth.COLORS[guard.kind],8,Color.TRANSPARENT)
+		_text("塔的生命  %d / %d"%[guard.hp,guard.maximum],600,121,17,PAPER,true,4)
 	_minimap()
 	if game.stage>=0 and not game.is_paused_wave:
 		_enemy_direction()
 	if guide.current!="":
 		_caption()
 	var choice := game.interaction()
+	var nearby := game.nearby_tower(204)
 	if not choice.is_empty():
 		var action_text: String = _key("E","A")+"   "+choice.text
 		_hint(action_text,Vector2(600,631),true,GOLD)
@@ -318,7 +451,12 @@ func _playing() -> void:
 		slots.append({"id":"interact","rect":Rect2(600-width/2.0,607,width,48)})
 	elif f.is_aiming:
 		_hint(_key("再按 K 释放     Esc 取消","再按 Y 释放     B 取消"),Vector2(600,631),true,GOLD)
-	elif game.toast_time>0 and (guide.current=="" or f.time>4):
+	elif nearby>=0:
+		var kind := g.kind(nearby)
+		_hint(_key("按 J","按 X")+" 打箱子，挑战"+Growth.TITLES[kind]+"　也可以直接走",Vector2(600,630),false,Growth.COLORS[kind])
+	elif game.nearby_crate()>=0:
+		_hint(_key("J","X")+" 打破木箱，补充体力",Vector2(600,630),false,GOLD)
+	elif not f.guard.active() and game.toast_time>0 and (guide.current=="" or f.time>4):
 		_hint(game.toast,Vector2(600,630),false,GOLD)
 	if guide.practice>0 or guide.current in Guide.INSTRUCTIONS:
 		_hint(_key("T 跳过教学","按左摇杆跳过教学"),Vector2(1139,578))
@@ -444,10 +582,21 @@ func _minimap() -> void:
 				if game.run.growth.has_sealed_chest(id):
 					_treasure_pin((pin+Vector2(6,-6)).clamp(rect.position+Vector2(5,5),rect.end-Vector2(5,5)),5)
 	if game.room_id<0:
+		for i in game.plan.towers.size():
+			var at := rect.position+(game.plan.towers[i]/C.SCALE-start)*ratio
+			if rect.has_point(at) and i not in game.run.growth.defended:
+				_tower_pin(at,i,6)
 		var view := Rect2(rect.position+((p-C.OUTDOORS*0.5)/C.SCALE-start)*ratio,C.OUTDOORS/C.SCALE*ratio)
 		draw_rect(view.intersection(rect),Color("ffffdca1"),false,1.2,true)
 	_dot(rect.position+(p/C.SCALE-start)*ratio)
 	slots.append({"id":"map","rect":rect.grow(6)})
+
+func _tower_pin(at: Vector2, i: int, radius: float) -> void:
+	var kind := game.run.growth.kind(i)
+	draw_circle(at,radius+2,INK)
+	draw_circle(at,radius,Growth.COLORS[kind])
+	if radius>=9:
+		_text(["生","攻","征"][kind],at.x,at.y+5,14,INK,true)
 
 func _dot(pos: Vector2) -> void:
 	draw_circle(pos,10+1.5*sin(time*5),Color("193549"))
@@ -457,11 +606,22 @@ func _dot(pos: Vector2) -> void:
 func _map() -> void:
 	draw_rect(FRAME,Color("0b2527f9"))
 	_text("右江河谷",33,49,32,GOLD)
-	_text("数字是房屋，金星标出还没开的宝箱",249,45,18,MINT)
+	_text("数字是房屋，金星是补给",240,45,18,MINT)
+	for i in 3:
+		_text("%s %d 秒"%[Growth.TITLES[i],Growth.SECONDS[i]],491+i*151,45,18,Growth.COLORS[i])
+	_text(Stories.TITLES[game.run.story],963,45,22,GOLD)
 	_box(TOWN_RECT.grow(5))
 	draw_texture_rect(Art.TOWN,TOWN_RECT,false)
 	var ratio := TOWN_RECT.size/C.MAP_IMAGE
 	var start := TOWN_RECT.position
+	var mission := game.mission_index()
+	for i in game.plan.routes.size():
+		if i!=mission and not game.plan.completed(game.run,i) and game.plan.routes[i].size()>1:
+			var track := PackedVector2Array()
+			for q in game.plan.routes[i]:
+				track.append(start+q/C.SCALE*ratio)
+			draw_polyline(track,Color("11322ace"),5,true)
+			draw_polyline(track,Color("c2f7d8"),2,true)
 	if game.room_id<0 and not game.guide.is_empty():
 		var line := PackedVector2Array([start+game.fight.hero.pos/C.SCALE*ratio])
 		for j in range(0,game.guide.size(),3):
@@ -471,7 +631,9 @@ func _map() -> void:
 			draw_polyline(line,INK,6,true)
 			draw_polyline(line,GOLD,3,true)
 	var preview := int(hover.trim_prefix("mark")) if hover.begins_with("mark") else map_id
-	for i in 30:
+	if hover.begins_with("tower"):
+		preview=TOWER_START+int(hover.trim_prefix("tower"))
+	for i in TOWER_START:
 		var home := i>=12
 		var p := C.door(i-12) if home else C.zone(i)
 		if i==10:
@@ -507,14 +669,94 @@ func _map() -> void:
 		draw_line(Vector2(here.x,box.end.y if marker.y>here.y else box.position.y),marker,Color.WHITE,3,true)
 		break
 	_dot(marker)
+	_show_towers(start,ratio,marker,preview)
+	if preview>=TOWER_START:
+		var id := preview-TOWER_START
+		var kind := game.run.growth.kind(id)
+		var zone := C.nearest_zone(game.plan.towers[id])
+		_text(C.ZONES[zone][0],964,99,18,MINT)
+		_text(Growth.TITLES[kind],964,139,28,Growth.COLORS[kind])
+		_text("守住 %d 秒"%Growth.SECONDS[kind],964,176,19)
+		_text(["提高生存能力","加强武器和大招","学会独门招式"][kind],964,202,18)
+		var hint := "选这里，让精灵带路"
+		if game.fight.guard.active() or game.stage>=0:
+			hint="先完成当前战斗"
+		_text(hint,964,232,18,GOLD)
+	else:
+		_location_info(preview)
+	_text("这次的任务",964,274,23,GOLD)
+	var names: Array=Stories.TASKS[game.run.story]
+	for j in names.size():
+		var pos := Vector2(972,308+34*j)
+		var done := game.plan.completed(game.run,j)
+		var color := MINT if done else (GOLD if mission==j else PAPER)
+		draw_circle(pos,7,color if done or color==GOLD else Color("466662"))
+		_text(names[j],991,pos.y+6,17,color)
+	_text("守住  %d / %d 座塔" % [game.run.growth.defended.size(),game.plan.towers.size()],964,531,18,MINT)
+	_text("物资  %d / 17" % game.run.supplies.size(),964,559,18)
+	_button("follow","跟随任务",Rect2(959,581,186,45))
+	_button("play","回到游戏",Rect2(959,636,186,43),true)
+	if guide.current=="":
+		_text(_key("点「生、攻、征」选塔，或用方向键选好后按回车。J 跟随任务，蓝点是你。","十字键选地点或塔，A 标记路线，X 跟随任务，B 返回。蓝点是你。"),30,715,20)
+
+# 标牌遮住路口时，把塔标挪到最近的空位，用细线连回真实位置。
+func _pin_position(p: Vector2, occupied: Array[Rect2]) -> Vector2:
+	var bounds := TOWN_RECT.grow(-16)
+	for ring in 26:
+		var count := maxi(1,ring*6)
+		for j in count:
+			var q := p+Vector2.DOWN.rotated(j*TAU/count)*ring*9
+			if not bounds.has_point(q):
+				continue
+			var is_free := true
+			for box in occupied:
+				if box.has_point(q):
+					is_free=false
+					break
+			if is_free:
+				return q
+	return p
+
+func _show_towers(start: Vector2, ratio: Vector2, player: Vector2, preview: int) -> void:
+	if map_positions.is_empty():
+		var occupied: Array[Rect2]=[Rect2(player-Vector2(27,27),Vector2(54,54))]
+		for i in TOWER_START:
+			var box: Rect2=slots[i].rect
+			occupied.append(box.grow(17))
+			if i>=12 and game.run.growth.has_sealed_chest(i-12):
+				occupied.append(Rect2(box.get_center()+Vector2(12,-11)-Vector2(24,24),Vector2(48,48)))
+		for id in map_targets:
+			if id<TOWER_START:
+				continue
+			var p := start+game.plan.towers[id-TOWER_START]/C.SCALE*ratio
+			var q := _pin_position(p,occupied)
+			map_positions[id]=q
+			occupied.append(Rect2(q-Vector2(33,33),Vector2(66,66)))
+	for id in map_positions:
+		var p := start+game.plan.towers[id-TOWER_START]/C.SCALE*ratio
+		var q: Vector2=map_positions[id]
+		if q!=p:
+			draw_line(p,q,INK,3,true)
+			draw_line(p,q,GOLD,1.3,true)
+			draw_circle(p,2.5,Art.GOLD)
+	for id in map_positions:
+		var q: Vector2=map_positions[id]
+		if preview==id:
+			draw_circle(q,17+sin(time*5),PAPER,true,-1,true)
+		_tower_pin(q,id-TOWER_START,12)
+		slots.append({"id":"tower"+str(id-TOWER_START),"rect":Rect2(q-Vector2(15,15),Vector2(30,30))})
+
+func _location_info(preview: int) -> void:
 	var home := preview>=12
 	var point: Array = C.HOUSES[preview-12] if home else C.ZONES[preview]
 	_text("房屋 "+str(preview-11) if home else "街区",964,99,18,MINT)
 	_text(point[0],964,139,28,GOLD)
 	var desc: String = point[3]
+	if game.run.story!=Stories.TRAIN and not home:
+		desc=["喷泉边有不少摊位","苹果树下有果农小屋","绿篱可以挡住追兵","推开车能走近路","草捆能撞倒追兵","踩金钟能打断鼓声","点亮石灯能拿到护盾","打开水闸冲走追兵","从这里过河","摩天轮就在这里","旅店里有热汤","这里能看到电车"][preview]
 	if home:
 		if preview==29:
-			desc="打败大脚怪后，从站台门上车"
+			desc="打败大脚怪后，从站台门上车" if game.run.story==Stories.TRAIN else "这里是电车站台"
 		else:
 			desc=("已拿到" if game.run.supplies.has(preview-12) else "可以找到")+point[3]
 	var split := desc.find("，")+1
@@ -531,18 +773,6 @@ func _map() -> void:
 			_text("宝箱待打开",993,232,18,GOLD)
 		else:
 			_text("宝箱已打开",964,232,18,MINT)
-	_text("点亮小镇",964,274,23,GOLD)
-	var names := ["金钥匙","双风车田","钟楼高台","双轮工坊","星灯乐园","大脚怪"]
-	var found := [game.run.is_key,game.run.lights.has(4),game.run.lights.has(5),game.run.lights.has(7),game.run.is_fair,game.run.is_boss]
-	for j in 6:
-		var pos := Vector2(972,308+34*j)
-		draw_circle(pos,7,MINT if found[j] else Color("466662"))
-		_text(names[j],993,pos.y+6,19,MINT if found[j] else PAPER)
-	_text("宝箱  %d / %d" % [game.run.growth.opened.size(),Growth.CHESTS.size()],964,531,18,MINT)
-	_text("物资  %d / 17" % game.run.supplies.size(),964,559,18)
-	_button("follow","跟随任务",Rect2(959,581,186,45))
-	_button("play","回到游戏",Rect2(959,636,186,43),true)
-	_text(_key("点击地点，或用方向键选择后按回车。J 跟随任务，蓝点是你。","十字键选择，A 标记路线，X 跟随任务，B 返回。蓝点是你。"),30,715,20)
 
 func _book() -> void:
 	if not game:
@@ -579,8 +809,9 @@ func _book() -> void:
 		y=320
 	else:
 		y=199
+	var spacing := 55 if chapter==1 else (39 if lines.size()>5 else 46)
 	for j in lines.size():
-		_text(lines[j],365,y+j*(55 if chapter==1 else 46),22,INK)
+		_text(lines[j],365,y+j*spacing,22,INK)
 	draw_line(Vector2(365,563),Vector2(1073,563),Color("b49867"),1.5)
 	_text(_key("方向键翻页　回车下一页　Esc 返回","十字键翻页　A 下一页　B 返回"),366,603,19,Color("765635"))
 	Art.companion(self,Vector2(1037,596),65)
@@ -595,7 +826,7 @@ func _settings() -> void:
 	for j in range(3):
 		var y := 216+j*80
 		var level: int = volumes[ids[j]]
-		_text(["精灵说话","背景音乐","游戏音效"][j],323,y+8,21)
+		_text(["角色配音","背景音乐","游戏音效"][j],323,y+8,21)
 		_button("vol_"+ids[j]+"_-","−",Rect2(450,y-24,53,48))
 		_box(Rect2(523,y-6,204,12),Color("0b2222"),5,Color.TRANSPARENT)
 		if level>0:
@@ -622,25 +853,24 @@ func _card_art(id: int, rect: Rect2) -> void:
 	draw_texture_rect_region(tex,rect,Rect2(origin+Vector2(6,6),Vector2.ONE*(side-12)))
 
 func _cards() -> void:
+	var delay := 0.23 if game.fight.guard.result=="defended" else 0.0
+	if since<delay:
+		_hint("守住啦！",Vector2(600,121),true,GOLD)
+		return
 	draw_rect(FRAME,Color("081d22cc"))
 	var g := game.run.growth
 	var source := g.source()
-	var title: String = {"level":"升到 %d 级啦！"%int(g.pending[0].get_slice(":",1)),"station":"电站亮啦！","chest":"宝箱里有什么？"}[source]
-	var subtitle: String = {"level":"挑一个新本领，或者让原来的招式更厉害","station":"选一个稀有技能，陪你走完这次冒险","chest":"挑一件喜欢的宝贝带走"}[source]
-	if source=="station":
-		var station := int(g.pending[0].get_slice(":",1))
-		title=C.ZONES[station][0]+"亮啦！"
-		if not game.lit_at.has(station):
-			title=C.ZONES[station][0]+"的奖励"
-			subtitle="这座电站已经亮了，来补选一张稀有技能卡吧"
+	var kind := Growth.TYPES.find(source)
+	var title: String=Growth.TITLES[kind]+"守住啦！"
+	var subtitle: String="挑一个"+game.run.hero().name+"的本领，这次冒险一直能用"
 	_text(title,600,75,42,GOLD,true,3)
 	_text(subtitle,600,117,21,PAPER,true)
 	for i in g.choices.size():
 		var id: String=g.choices[i]
 		var card: Array=Growth.CARDS[id]
-		var tag: String = "随身道具" if source=="chest" else ("通用强化" if card[3]<0 else game.run.hero().name+"的招式")
+		var tag: String=game.run.hero().name+"的"+["生存本领","攻击本领","征服本领"][kind]
 		var is_hot := hover=="card"+str(i) or (hover=="" and i==cursor)
-		var travel := pow(maxf(0.0,1-(since-0.045*i)*5),3)*36
+		var travel := pow(clampf(1-(since-delay-0.045*i)*5,0,1),3)*14
 		var x := 228.0+372*i
 		var y := 161.0+travel+(-8 if is_hot else 0)
 		var box := Rect2(x-157,y,314,423)
@@ -659,12 +889,10 @@ func _cards() -> void:
 			cut=description.find("，")+1
 		_text(description.left(cut),x,y+331,18,INK,true)
 		_text(description.substr(cut),x,y+355,18,INK,true)
-		var label := "稀有技能" if source=="station" else ("第 %d 级"%(g.rank(id)+1) if source=="level" else "拿走它")
+		var label := "再强化一次" if g.rank(id)>0 else "学会它"
 		_box(Rect2(x-90,y+368,180,34),Color("236050") if is_hot else Color("645138"),11,Color.TRANSPARENT)
 		_text(str(i+1)+"　"+label,x,y+392,18,PAPER,true)
 	_text(_key("左右选择　回车确认　也可以按 1、2、3　Esc 暂停","十字键选择　A 确认　菜单键暂停"),600,630,20,PAPER,true)
-	if g.pending.size()>1:
-		_text("选完这张，还有 %d 次选择" % (g.pending.size()-1),600,661,17,MINT,true)
 	_button("pause","暂停",Rect2(1107,44,107,44))
 
 func _bag() -> void:
@@ -672,9 +900,9 @@ func _bag() -> void:
 	_box(Rect2(36,40,1128,639),Color("103530fb"),20)
 	var g := game.run.growth
 	_text("我的本领",95,110,37,GOLD)
-	_text("%s　%d 级　找到 %d 个宝箱"%[game.run.hero().name,g.level,g.opened.size()],379,106,21,MINT)
+	_text("%s　守住 %d 座塔　找到 %d 个宝箱"%[game.run.hero().name,g.defended.size(),g.opened.size()],379,106,21,MINT)
 	if g.ranks.is_empty():
-		_text("还没有选过奖励。打败三只小僵尸，就能挑第一张啦！",600,342,24,PAPER,true)
+		_text("打破发光的宝箱，保护好塔，就能学一个新本领！",600,342,24,PAPER,true)
 	for i in g.ranks.size():
 		var id: String=g.ranks.keys()[i]
 		var card: Array=Growth.CARDS[id]
@@ -682,7 +910,7 @@ func _bag() -> void:
 		var y := 172+i%10*47
 		_card_art(card[5],Rect2(x,y-28,36,36))
 		_text(card[0]+(" ×"+str(g.rank(id)) if g.rank(id)>1 else ""),x+46,y,18,GOLD)
-		_text("这次已经用过了" if id=="revive" and g.is_revived else card[1],x+174,y,16,PAPER)
+		_text("这次已经用过了" if id.ends_with("_revive") and g.is_revived else card[1],x+174,y,16,PAPER)
 	_button("close","返回",Rect2(936,70,158,50))
 
 func _modal() -> void:
@@ -703,7 +931,7 @@ func _modal() -> void:
 		return
 	var title := "休息一下" if mode=="pause" else "再试一次"
 	_text(title,600,134,39,GOLD,true)
-	_text("用时 %s     击败 %d 只     亮灯 %d / 3" % [clock(game.run.elapsed),game.run.kills,game.run.lights.size()],600,178,20,MINT,true)
+	_text("%s    %s    守住 %d 座塔" % [Stories.TITLES[game.run.story],clock(game.run.elapsed),game.run.growth.defended.size()],600,178,20,MINT,true)
 	if mode=="pause":
 		_button("play","接着挑奖励" if game.run.growth.pending.size() else "继续",Rect2(387,209,426,51),true)
 		_button("map","全镇地图",Rect2(387,273,205,49))
@@ -713,24 +941,37 @@ func _modal() -> void:
 		_button("mute","打开声音" if is_muted else "关闭声音",Rect2(387,397,205,49))
 		_button("teach","重看教学",Rect2(608,397,205,49))
 		_button("home","保存并返回首页",Rect2(387,473,426,55))
-		_text("下次从"+C.ZONES[game.run.last][0]+"开始，未打完的战斗重来。",600,572,18,PAPER,true)
-		_text("等级和本领都会保留。",600,606,18,MINT,true)
+		_text("下次从"+("守护塔" if game.run.camp>=0 else C.ZONES[game.run.last][0])+"开始，未打完的战斗重来。",600,572,18,PAPER,true)
+		_text("路线和学会的本领都会保留。",600,606,18,MINT,true)
 	elif mode=="lost":
 		Art.companion(self,Vector2(600,253),114)
-		_text("回到"+C.ZONES[game.run.last][0]+"，恢复全部生命。",600,350,23,PAPER,true)
-		_text("等级、技能、拿到的钥匙和点亮的灯都还在。",600,391,20,MINT,true)
+		_text("回到"+("守护塔" if game.run.camp>=0 else C.ZONES[game.run.last][0])+"，恢复全部生命。",600,350,23,PAPER,true)
+		_text("守住的塔、拿到的物资和学会的本领都还在。",600,391,20,MINT,true)
 		_button("retry","继续冒险",Rect2(451,447,298,55),true)
 		_button("home","返回首页",Rect2(451,522,298,55))
 
 func _end_card() -> void:
-	_backdrop(ending)
+	if game.run.story==Stories.TRAIN:
+		_backdrop(ending)
+	else:
+		# 让前景的家人都站在广场上，右江留在画面右边。
+		var width := 1710.0
+		draw_texture_rect(VALLEY,Rect2(-72,-87,width,width*VALLEY.get_height()/VALLEY.get_width()),false)
+	finale.draw(self,art,game.run.story,game.run.hero_id,since)
 	_box(Rect2(48,81,422,588),Color("0c2d2bf2"),27)
 	_box(Rect2(59,92,400,566),Color.TRANSPARENT,21,Color("d6c98796"))
-	_text("赶上末班车了！",263,187,44,GOLD,true)
-	_text("全家一起坐上了回家的火车",259,235,21,PAPER,true)
+	for i in 3:
+		var f := smoothstep(0.35*i,0.35*i+0.33,since)
+		var p := Vector2(259+(i-1)*47,119+abs(i-1)*6)
+		if f>0:
+			var size := f*(20-absf(i-1)*5)+5*sin(f*PI)
+			finale.star(self,p,size,GOLD)
+	_text(Stories.ENDINGS[game.run.story],263,187,39,GOLD,true)
+	_text(Stories.FINALES[game.run.story],259,235,21,PAPER,true)
 	draw_line(Vector2(117,267),Vector2(401,267),EDGE,1.5)
 	_text(game.run.hero().name+"    "+clock(game.run.elapsed),259,328,32,PAPER,true)
-	_text("点亮 %d 座电站    击败 %d 只" % [game.run.lights.size(),game.run.kills],259,384,22,MINT,true)
+	_text("守住 %d 座塔    击败 %d 只" % [game.run.growth.defended.size(),game.run.kills],259,384,22,MINT,true)
 	_text("找到 %d 份物资    重试 %d 次" % [game.run.supplies.size(),game.run.retries],259,429,22,MINT,true)
 	_button("new","再来一局",Rect2(111,492,296,56),true)
 	_button("home","返回首页",Rect2(111,566,296,53))
+	_button("repeat",_key("R  重看结局","按右摇杆重看"),Rect2(1013,683,210,48))

@@ -65,20 +65,26 @@ static func preview(node: Node2D,f: Combat,camera: Vector2) -> void:
 					p=q
 			1:
 				if not m.points.is_empty():
-					var end := m.points[-1]-camera+m.direction*55
-					if f.run.growth.rank("avalanche"):
-						_lane(node,p-11*m.direction,end,m.ice_width(f.run.growth,true),Color("75b2ff"))
-					_lane(node,p-11*m.direction,end,m.ice_width(f.run.growth,false),ICE)
+					node.draw_circle(p,Element.ICE_CIRCLE,Color(ICE,0.15))
+					node.draw_arc(p,Element.ICE_CIRCLE,0,TAU,72,ICE,3,true)
 					for q in m.points:
-						node.draw_line(q-camera-m.direction.orthogonal()*80,q-camera+m.direction.orthogonal()*80,Color.WHITE,2,true)
+						var d := q.distance_to(m.origin)
+						var a := q-camera-m.direction*55
+						var b := q-camera+m.direction*55
+						if f.run.growth.rank("avalanche"):
+							_lane(node,a,b,m.ice_width(f.run.growth,true,d),Color("75b2ff"))
+						_lane(node,a,b,m.ice_width(f.run.growth,false,d),ICE)
 			2:
 				for q in m.points:
 					node.draw_circle(q-camera,Element.FLOWER_SIZE,Color(1,0.36,0.02,0.12))
 					node.draw_arc(q-camera,Element.FLOWER_SIZE,0,TAU,56,Color("ffb946"),3,true)
 					_flower(node,q-camera,20,0.4)
 			3:
+				node.draw_arc(p,f.run.hero().radius,0,TAU,96,Color(WIND,0.8),3,true)
 				for q in m.rays:
 					_lane(node,p,q-camera,Element.WIND_WIDTH,WIND)
+				for enemy in m.victims:
+					node.draw_arc(enemy.pos-camera,38,0,TAU,32,LIGHT,3,true)
 	for field in m.hazards:
 		if field.time<0:
 			continue
@@ -137,6 +143,11 @@ static func _crescent(node: Node2D, p: Vector2, dir: Vector2, s: float, alpha: f
 	node.draw_texture_rect_region(SPELLS,Rect2(-s*1.18,-s,s*1.54,s*2),MOON,Color(Color.WHITE,alpha))
 	node.draw_set_transform(Vector2.ZERO)
 
+static func moon(node: Node2D, art: Art, p: Vector2, dir: Vector2, size: float, alpha := 1.0) -> void:
+	# 原来的金色弯刀始终位于青绿色风刃前缘，转向时刀背跟着飞行方向走。
+	_crescent(node,p-dir*size*0.3,dir,size*0.76,alpha)
+	art.item(node,3,p,size,dir.angle()+0.45,Color(Color.WHITE,alpha))
+
 static func _bolt(node: Node2D, a: Vector2, b: Vector2, alpha: float, t: float) -> void:
 	if a.distance_squared_to(b)<1:
 		return
@@ -156,10 +167,10 @@ static func _bolt(node: Node2D, a: Vector2, b: Vector2, alpha: float, t: float) 
 
 static func paint(node: Node2D, f: Combat, camera: Vector2,art: Art) -> void:
 	var m := f.magic
-	if f.run.hero_id==3 and f.skill_time>0 and (m.elapsed<0.69 or f.run.growth.rank("return")):
+	if f.run.hero_id==3 and f.skill_time>0:
 		for wave in m.strikes:
-			var dir := m.origin.direction_to(wave.to)
-			_crescent(node,wave.pos-camera-Vector2(0,38),-dir if wave.back else dir,Element.WIND_WIDTH,minf(1,f.skill_time*5))
+			var p: Vector2=wave.pos-camera-Vector2(0,38)
+			moon(node,art,p,wave.dir,Element.WIND_WIDTH*1.38,minf(1,f.skill_time*6))
 	for r in m.ribbons:
 		var a: Vector2=r.a-camera-Vector2(0,36)
 		var b: Vector2=r.b-camera-Vector2(0,36)
