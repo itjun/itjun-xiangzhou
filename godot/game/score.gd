@@ -29,17 +29,20 @@ func _ready() -> void:
 		player.play()
 
 func _exit_tree() -> void:
+	stop()
+
+func stop() -> void:
 	for player in tracks.values():
 		player.stop()
 		player.stream=null
 
-func balance(game: Game, mode: String, dt: float, volume: float, is_speaking: bool) -> void:
+func balance(game: Game, mode: String, dt: float, volume: float, is_speaking: bool, trip=null) -> void:
 	duck=move_toward(duck,0.29 if is_speaking else 1.0,dt*(8.0 if is_speaking else 1.15))
 	var mix := {"valley":0.36,"stream":0.26}
 	if game:
 		var f := game.fight
 		var is_inside := game.room_id>=0
-		var is_fighting := game.stage>=0 and not game.is_paused_wave
+		var is_fighting := f.guard.active() or game.stage>=0 and not game.is_paused_wave
 		if is_fighting or f.enemies.any(func(z): return z.is_awake and z.hp>0 and z.pos.distance_to(f.hero.pos)<345):
 			encounter=2.5
 		else:
@@ -62,7 +65,20 @@ func balance(game: Game, mode: String, dt: float, volume: float, is_speaking: bo
 				mix.valley=0.24
 			if mode in ["map","pause","cards","help","options","bag","save_error"]:
 				volume*=0.62
-	if not is_focused:
+	elif trip:
+		for station in trip.lights:
+			mix[POWER[station]]=0.2
+		if trip.phase=="fight":
+			mix["train" if trip.plan.is_boss else "chase"]=0.35
+			mix.valley=0.22
+		elif trip.phase=="won":
+			mix.finale=0.42
+		elif trip.room:
+			mix={"room":0.38,"stream":0.08}
+		else:
+			volume*=0.65
+	# 过场有独立乐谱，关掉关卡里的十条分轨，避免战斗音乐串进片头。
+	if not is_focused or mode=="film":
 		volume=0.0
 	for id in TRACKS:
 		var target: float = mix.get(id,0.0)

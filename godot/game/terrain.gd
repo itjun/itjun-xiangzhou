@@ -197,13 +197,45 @@ func safe(p: Vector2) -> Vector2:
 		return Vector2.INF
 	return nav.get_point_position(tile)
 
+# 桥栏与货车之间偶尔只容得下脚，整条缝里没有网格中心。沿边走出缝再转向，
+# 两段都检查脚底碰撞，不能把角色吸到桥栏另一侧。
+func _corner_to_grid(foot: Vector2) -> Vector2:
+	var origin := Vector2i((foot/cell).floor())
+	for distance in range(1,26):
+		for axis: Vector2i in [Vector2i.LEFT,Vector2i.RIGHT,Vector2i.UP,Vector2i.DOWN]:
+			var center := (Vector2(origin+axis*distance)+Vector2.ONE*0.5)*cell
+			var corner := Vector2(center.x,foot.y) if axis.x else Vector2(foot.x,center.y)
+			if not free_at(corner) or not can_see(foot,corner,BODY):
+				continue
+			for side in range(-2,3):
+				var tile := origin+axis*distance+Vector2i(-axis.y,axis.x)*side
+				if _reachable_tile(corner,tile,true):
+					return corner
+	return Vector2.INF
+
 func path(a: Vector2, b: Vector2) -> PackedVector2Array:
 	var start_tile := closest_tile(a,free_at(a))
 	var end_tile := closest_tile(b,free_at(b))
+	var entry := Vector2.INF
+	var exit_corner := Vector2.INF
+	if start_tile.x<0 and free_at(a):
+		entry=_corner_to_grid(a)
+		if entry.is_finite():
+			start_tile=closest_tile(entry,true)
+	if end_tile.x<0 and free_at(b):
+		exit_corner=_corner_to_grid(b)
+		if exit_corner.is_finite():
+			end_tile=closest_tile(exit_corner,true)
 	if start_tile.x < 0 or end_tile.x < 0:
 		return PackedVector2Array()
 	var points := nav.get_point_path(start_tile,end_tile)
-	if not points.is_empty() and free_at(b) and can_see(points[-1], b, BODY):
+	if points.is_empty():
+		return points
+	if entry.is_finite():
+		points.insert(0,entry)
+	if exit_corner.is_finite():
+		points.append(exit_corner)
+	if free_at(b) and can_see(points[-1], b, BODY):
 		points.append(b)
 	return points
 

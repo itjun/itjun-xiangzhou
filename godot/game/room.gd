@@ -29,7 +29,7 @@ var side: Vector2
 var loot: Vector2
 var chest := Vector2.INF
 
-func _init(id: int) -> void:
+func _init(id: int, with_treasure := false) -> void:
 	area_id = id
 	start(Vector2(1536,1024),Vector2(16,12))
 	var plan: Array = PLANS[id]
@@ -48,7 +48,7 @@ func _init(id: int) -> void:
 	side = _point(plan[2])
 	loot = _point(plan[3])
 	# 宝箱与各屋的固定物资分开，避开两个出入口和窄通道。
-	if id in Growth.CHESTS:
+	if id in Growth.CHESTS or with_treasure:
 		var best := 0.0
 		for y in range(wall[1]+8,wall[3]-6,6):
 			for x in range(wall[0]+10,wall[2]-8,6):

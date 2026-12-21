@@ -29,6 +29,7 @@ var takeoff := Vector2.ZERO
 var attack_count := 0
 var stage := -1
 var is_elite := false
+var is_leader := false
 var is_awake := true
 var path_timer := 0.0
 var next := Vector2.ZERO

@@ -1,24 +1,53 @@
 extends "res://game/terrain.gd"
 
 const C := preload("res://game/catalog.gd")
-const RAIL_Y := 942.0 * 15
+const RAIL_Y := 942.0 * C.SCALE.y
 const TERRACES := [[37,278,330],[368,210,993],[372,593,1000],[1120,215,1492],[1138,629,1492]]
 const FIELDS := [
 	[34,55,293,226,10],[43,644,252,835,1],[133,449,182,542,11],
 	[58,839,164,882,11],[1136,48,1486,259,2],[1195,738,1485,844,3],
 	[559,66,950,165,3],[152,400,343,514,3]]
 const DOOR_OFFSETS := [1,1,1,-1,-1,1,-1,1,1,1,1,1,-1,1,-1,1,-1,-1]
+var roofs: Array[Rect2] = []
+var decorations := 0
+var wild_plants := 0
+
+func visible_ground(p: Vector2) -> bool:
+	if not p.is_finite() or not free_at(p):
+		return false
+	for roof in roofs:
+		if roof.has_point(p):
+			return false
+	return true
+
+func ground(p: Vector2) -> Vector2:
+	var foot := safe(p)
+	if visible_ground(foot):
+		return foot
+	for ring in range(1,18):
+		for direction in 12:
+			foot=safe(p+Vector2.DOWN.rotated(direction*TAU/12)*ring*48)
+			if visible_ground(foot):
+				return foot
+	return Vector2.INF
+
+func _roof(center: Vector2, width: float) -> void:
+	roofs.append(Rect2(center-Vector2(width*0.52,width),Vector2(width*1.04,width+12)))
+
 var back_doors: Array[Vector2] = []
 var road: Image
 var rng := RandomNumberGenerator.new()
 var devices := {}
 var movable := {}
 var streets: Array[Vector2] = []
+var stairs: Array[Vector2] = []
+var crates: Array[Vector2] = []
 
 func _init() -> void:
 	rng.seed = 414031
 	start(C.SIZE,Vector2(48,30))
-	road = load("res://art/terrain/roads.png").get_image()
+	# 无窗口驱动会返回贴图缓存里的同一张图。导航只缩小自己的副本。
+	road = load("res://art/terrain/roads.png").get_image().duplicate()
 	if road.is_compressed():
 		road.decompress()
 	_water_and_rail()
@@ -53,7 +82,7 @@ func _water_and_rail() -> void:
 				is_bridge = true
 				break
 		if not is_bridge:
-			obstacle(Rect2(C.world(cx-half,j),Vector2(half*50,15)))
+			obstacle(Rect2(C.world(cx-half,j),C.world(half*2,1)))
 	for b in C.BRIDGES:
 		var center := C.world(b[0],b[1])
 		var extent := C.world(b[2],b[3])/2.0
@@ -63,7 +92,12 @@ func _water_and_rail() -> void:
 		for side in [-1,1]:
 			for dx in count:
 				var p := center+Vector2((dx+0.5)*width-extent.x,side*extent.y+7)
-				prop("moving" if wood else "rail",5,p,width+4.0,Vector2(width+1,16))
+				var fence := prop("moving" if wood else "rail",5,p,width+4.0,Vector2(width+1,16))
+				var row := 0 if side<0 else 1
+				if dx<3-row:
+					fence.repair_bridge=C.BRIDGES.find(b)
+					fence.repair_row=row
+					fence.plank=dx
 			for dx in [-1,1]:
 				prop("street",8,center+Vector2((extent.x+30)*dx,extent.y*side),49,Vector2(22,18))
 	obstacle(Rect2(0,RAIL_Y-28,C.SIZE.x,C.SIZE.y-RAIL_Y+28))
@@ -87,12 +121,13 @@ func _houses() -> void:
 			frame=3
 		var footprint := Vector2(width*0.89,width*0.47)
 		prop(sheet,frame,center,width,footprint)
+		_roof(center,width)
 		var side: int = DOOR_OFFSETS[i]
 		var exit := center+Vector2(side*(footprint.x*0.5+56),-footprint.y*0.76)
 		back_doors.append(exit)
 		for sign_dir in [-1,1]:
 			prop("forest",9,center+Vector2(sign_dir*width*0.36,38),82,Vector2.ZERO,true,false)
-		prop("street",8,center+Vector2(-side*width*0.54,15),51,Vector2(24,20))
+		prop("street",8,center+Vector2(-side*width*0.54,85 if i==17 else 15),51,Vector2(24,20))
 
 func _landmarks() -> void:
 	var p := C.zone(0)
@@ -250,15 +285,26 @@ func _terraces() -> void:
 		var y := float(row[1])
 		var right: int = row[2]
 		var pos := C.world(x,y)
-		while pos.x < right*25:
-			pos.y = y*15+sin(pos.x*0.0025)*47
+		while pos.x < right*C.SCALE.x:
+			pos.y = y*C.SCALE.y+sin(pos.x*0.0025)*47
 			var area := Rect2(pos-Vector2(100,168),Vector2(200,193))
 			if clear_box(area):
 				if _on_road(pos,0.68):
-					prop("rail",6,pos,189,Vector2.ZERO,true,false)
-				elif not _on_road(pos-Vector2(90,0)) and not _on_road(pos+Vector2(90,0)):
+					# 只有真正横跨高差的路才铺台阶。沿崖行走时保持平路。
+					var across := _on_road(pos+Vector2(0,144),0.6) and _on_road(pos-Vector2(0,144),0.6)
+					var along := _on_road(pos+Vector2(214,0)) and _on_road(pos-Vector2(214,0))
+					if across and not along and (stairs.is_empty() or stairs[-1].distance_to(pos)>345):
+						stairs.append(pos)
+						prop("rail",6,pos,189,Vector2.ZERO,true,false)
+				elif int(pos.x/179)%7>1 and not _on_road(pos-Vector2(90,0)) and not _on_road(pos+Vector2(90,0)):
 					prop("rail",7,pos,196,Vector2(178,104))
 			pos.x+=179
+
+func near_steps(p: Vector2) -> bool:
+	for step in stairs:
+		if step.distance_to(p)<230:
+			return true
+	return false
 
 func _spare(point: Vector2, size: Vector2) -> bool:
 	var box := Rect2(point-size/2,size).grow(71)
@@ -268,41 +314,47 @@ func _spare(point: Vector2, size: Vector2) -> bool:
 	for j in C.ZONES.size():
 		if box.grow(322).has_point(C.zone(j)):
 			return false
-	if point.y > RAIL_Y-180:
+	if point.y > RAIL_Y-180 or near_steps(point):
 		return false
 	for dir in [Vector2.ZERO,Vector2.LEFT,Vector2.RIGHT,Vector2.UP,Vector2.DOWN]:
-		if _on_road(point+dir*size*0.5):
+		if _on_road(point+dir*(size*0.5+Vector2(52,35))):
 			return false
 	return clear_box(Rect2(point-size/2,size))
 
 func _neighborhoods() -> void:
 	# 住宅沿街布置，留出贯通宅后的狭巷。
 	for band in [[242,308,984,718],[361,699,942,892],[423,85,963,301],[1171,310,1492,590],[44,338,319,665]]:
-		for k in range(390):
+		for k in range(78):
 			var p := C.world(rng.randf_range(band[0],band[2]),rng.randf_range(band[1],band[3]))
 			var w := rng.randf_range(390,478)
-			if not _spare(p,Vector2(w+116,305)):
+			if not _spare(p,Vector2(w+250,410)):
 				continue
 			if not (_on_road(p+Vector2(0,273)) or _on_road(p+Vector2(348,0)) or _on_road(p-Vector2(348,0))):
 				continue
+			_roof(p,w)
+			decorations+=1
 			var house := rng.randi_range(6,11)
 			prop("moving" if house==8 else "shops",7 if house==8 else house,p,w,Vector2(w*0.89,154))
 			prop("street",10,p+Vector2(w*0.24,26),84,Vector2.ZERO,true,false)
 			if k%3==0:
 				prop("street",8,p-Vector2(w*0.46,-37),51,Vector2(23,18))
-	for k in range(4600):
+	for k in range(1300):
 		var p := C.world(rng.randf_range(34,1502),rng.randf_range(50,920))
-		if not _on_road(p+Vector2(0,102)) or not _spare(p,Vector2(153,110)):
+		if not _on_road(p+Vector2(0,156)) or not _spare(p,Vector2(153,110)):
 			continue
 		var id: int = [2,4,5,8,9,10,11][rng.randi_range(0,6)]
 		var w: float = 54 if id==8 else rng.randf_range(79,137)
+		if id==4:
+			if clear_box(Rect2(p-Vector2(75,105),Vector2(150,147))) and not near_steps(p):
+				crates.append(p)
+			continue
 		prop("street",id,p,w,Vector2(w*0.76,34))
 		streets.append(p)
 
 func _plant() -> void:
 	# 四周的林带和铁路是边界。路边远近两层植被颜色稍有差别。
 	for x in range(0,int(C.SIZE.x),225):
-		if absf(x/25.0-C.river_x(9))>33:
+		if absf(x/C.SCALE.x-C.river_x(9))>33:
 			prop("forest",6,Vector2(x,175),332)
 	for x in [65,C.SIZE.x-65]:
 		for y in range(0,int(RAIL_Y),137):
@@ -313,8 +365,8 @@ func _plant() -> void:
 	for field in FIELDS:
 		var frame: int = field[4]
 		var step := 144 if frame>=10 else 230
-		for x in range(field[0]*25,field[2]*25,step):
-			for y in range(field[1]*15,field[3]*15,int(step*0.69)):
+		for x in range(field[0]*int(C.SCALE.x),field[2]*int(C.SCALE.x),step):
+			for y in range(field[1]*int(C.SCALE.y),field[3]*int(C.SCALE.y),int(step*0.69)):
 				var p := Vector2(x,y)+Vector2(rng.randf_range(-18,18),rng.randf_range(-16,16))
 				if not _spare(p,Vector2(143,111)):
 					continue
@@ -322,7 +374,7 @@ func _plant() -> void:
 					prop("forest",frame,p,171,Vector2.ZERO,true,false)
 				elif rng.randf()>0.23:
 					prop("forest",frame,p,rng.randf_range(176,268),Vector2(65,38))
-	for k in range(14900):
+	for k in range(5000):
 		var p := Vector2(rng.randf_range(70,C.SIZE.x-70),rng.randf_range(115,RAIL_Y))
 		if _on_road(p) or not clear_box(Rect2(p-Vector2(53,42),Vector2(106,100))):
 			continue
@@ -333,6 +385,8 @@ func _plant() -> void:
 				continue
 			if id==4 or id==7:
 				w*=0.57
+			wild_plants+=1
 			prop("forest",id,p,w,Vector2(w*0.38,47),false,true,Color(1,rng.randf_range(0.91,1),rng.randf_range(0.83,1)))
 		else:
+			wild_plants+=1
 			prop("forest",rng.randi_range(8,9),p,rng.randf_range(39,111),Vector2.ZERO,true,false)

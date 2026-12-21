@@ -1,8 +1,8 @@
 extends RefCounted
 
 # 区域和门的位置用第三稿全图的 1536 × 1024 坐标标注。碰撞、导航、地图共用一套变换。
-const SCALE := Vector2(25, 15)
-const SIZE := Vector2(38400, 15360)
+const SCALE := Vector2(16, 10)
+const SIZE := Vector2(1536, 1024) * SCALE
 const SCREEN := Vector2(1344, 756)
 const OUTDOORS := Vector2(1792, 1008)
 const INDOORS := Vector2(1536, 864)
@@ -10,7 +10,7 @@ const HERO_HEIGHT := [86.0,101.0,96.0,81.5]
 const MAP_IMAGE := Vector2(1536, 1024)
 const ZONES := [
 	["喷泉集市", 685, 481, "打败戴铁锅的僵尸，捡起金钥匙"],
-	["南坡果园", 139, 755, "从果园出发，跟着精灵去喷泉集市"],
+	["南坡果园", 139, 755, "从果园出发，和爷爷选一个故事"],
 	["花园庄园", 246, 476, "借绿篱甩掉追兵，在主楼找庭院钥匙"],
 	["西城门", 161, 314, "用岗亭的哨子引开门口的追兵"],
 	["双风车田", 194, 128, "推动草捆，撞掉一排铁锅"],
@@ -41,15 +41,15 @@ const HOUSES := [
 	["红瓦旅店",554,713,"热汤",0.502,490],
 	["裁缝铺",478,810,"护甲补片",0.497,456],
 	["站长室",782,794,"车票纪念章",0.498,456],
-	["候车大厅",690,895,"站台",0.5,740]
+	["候车大厅",683,895,"站台",0.5,740]
 ]
 const STATIONS := [4,5,7]
 const MISSION := [0,4,5,7,9,11]
 const HEROES := [
-	{"id":"sister","name":"姐姐","weapon":"飞来骨","skill":"九天雷鸣","hp":100,"speed":330,"power":28,"gap":0.72,"cd":11,"radius":530,"duration":1.35,"color":"ff92bd","icon":0,"sound":"boomerang","tip":"飞来骨折返引雷，滑步放电"},
-	{"id":"dad","name":"爸爸","weapon":"雪花","skill":"冰川降临","hp":140,"speed":292,"power":34,"gap":0.5,"cd":12,"radius":540,"duration":1.6,"color":"78eeff","icon":1,"sound":"snow","tip":"雪花冻住追兵，翻滚留下冰霜"},
-	{"id":"mom","name":"妈妈","weapon":"火球","skill":"烈焰花海","hp":110,"speed":315,"power":22,"gap":0.34,"cd":14,"radius":510,"duration":1.8,"color":"ff702e","icon":2,"sound":"fire","tip":"火球命中爆炸，侧跃洒下火星"},
-	{"id":"little","name":"妹妹","weapon":"圆月弯刀","skill":"月影风暴","hp":90,"speed":365,"power":19,"gap":0.29,"cd":9,"radius":540,"duration":1.5,"color":"68ffd1","icon":3,"sound":"moonblade","tip":"月牙穿透追兵，侧翻掀起风浪"}
+	{"id":"sister","name":"姐姐","weapon":"飞来骨","skill":"九天雷鸣","hp":100,"speed":330,"power":28,"gap":0.72,"cd":7,"radius":530,"duration":1.35,"color":"c89aff","icon":0,"sound":"boomerang","tip":"飞来骨折返引雷，滑步放电"},
+	{"id":"dad","name":"爸爸","weapon":"雪花","skill":"冰川降临","hp":140,"speed":292,"power":34,"gap":0.47,"cd":5,"radius":540,"duration":1.6,"color":"78eeff","icon":1,"sound":"snow","tip":"冰环护身，冰棱冻住前方追兵"},
+	{"id":"mom","name":"妈妈","weapon":"火球","skill":"烈焰花海","hp":110,"speed":315,"power":24,"gap":0.34,"cd":5.5,"radius":510,"duration":1.8,"color":"ff702e","icon":2,"sound":"fire","tip":"火球命中爆炸，侧跃洒下火星"},
+	{"id":"little","name":"妹妹","weapon":"圆月弯刀","skill":"月影风暴","hp":90,"speed":365,"power":19,"gap":0.29,"cd":6,"radius":540,"duration":3.0,"color":"68ffd1","icon":3,"sound":"moonblade","tip":"弯刀带出风刃，三轮月牙追敌"}
 ]
 const ENEMIES := {
 	"walker":["小僵尸",68,105,10],
@@ -99,6 +99,3 @@ static func river_x(y: float) -> float:
 
 static func river_half(y: float) -> float:
 	return 26.0 + sin(y*0.06)*3.8 + sin(y*0.025)*3.5
-
-static func cooldown(hero: Dictionary, lights: Array) -> int:
-	return hero.cd - (2 if lights.has(5) else 0)

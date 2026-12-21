@@ -3,7 +3,9 @@ extends RefCounted
 const Lines := preload("res://game/lines.gd")
 const Game := preload("res://game/adventure.gd")
 const C := preload("res://game/catalog.gd")
+const Stories := preload("res://game/stories.gd")
 const KEYS := {
+	"tower":["J","X"],"crate":["J","X"],
 	"move":["方向键 / WASD","左摇杆"], "run":["Shift","右肩"], "attack":["J","X"],
 	"roll":["方向 + 空格","方向 + 左肩"], "aim":["K","Y"], "cast":["K","Y"],
 	"cancel":["Esc","B"],"map":["M","视图"],"house":["E","A"],"switch":["E","A"],
@@ -44,6 +46,8 @@ var travel_time := 0.0
 var next_chat := 0.0
 var last_emergency := ""
 var last_seen := {}
+var last_chapter := 0
+var was_defending := false
 var was_casting := false
 var was_on_river := false
 
@@ -81,7 +85,10 @@ func reset(game: Game, is_retry := false) -> void:
 	is_boss=game.run.is_boss
 	shields=game.run.shields
 	is_revived=game.run.growth.is_revived
-	say("back" if is_retry else ("resume" if game.run.elapsed>0 else "welcome"),2)
+	last_chapter=game.run.chapter
+	was_defending=false
+	var intro := "welcome" if game.run.story==Stories.TRAIN else "step%d%d"%[game.run.story,last_chapter]
+	say("back" if is_retry else ("resume" if game.run.elapsed>0 else intro),2)
 
 func say(id: String, rank := 1, interval := 0.0) -> bool:
 	if not Lines.TEXT.has(id) or rank<priority or time<cooldowns.get(id,-1):
@@ -141,6 +148,10 @@ func _lesson(game: Game,id: String,rank := 0) -> bool:
 	game.is_dirty=true
 	return true
 
+func map_opened(game: Game) -> void:
+	if game.stage<0 and not game.fight.guard.active() and game.run.growth.defended.size()<game.plan.towers.size():
+		_lesson(game,"tower_map",1)
+
 func _queue(id: String) -> void:
 	if not id in waiting:
 		waiting.append(id)
@@ -174,13 +185,33 @@ func _warn(game: Game) -> bool:
 
 func _progress(game: Game) -> void:
 	var run := game.run
+	var guard := game.fight.guard
+	if guard.active():
+		if not was_defending:
+			was_defending=true
+			waiting.clear()
+			say(["life","attack_tower","conquest"][guard.kind],4)
+		if guard.outside>0.15:
+			say("outside",5,5)
+		elif guard.hp<guard.maximum*0.33:
+			say("weak",4,12)
+		elif current=="" and guard.progress()>=0.24 and guard.progress()<0.65:
+			_lesson(game,"ring_progress",1)
+	elif was_defending:
+		was_defending=false
+		if guard.result in ["abandoned","fallen"]:
+			say(guard.result,4)
+	if last_chapter!=run.chapter:
+		last_chapter=run.chapter
+		waiting.clear()
+		say("step%d%d"%[run.story,last_chapter],4)
 	if game.key_pos.is_finite() and not has_key_drop:
 		has_key_drop=true
 		say("key_drop",3)
 	if is_key!=run.is_key:
 		is_key=run.is_key
 		say("key",3)
-	if lights!=run.lights.size():
+	if run.story==Stories.TRAIN and lights!=run.lights.size():
 		lights=run.lights.size()
 		_queue({4:"windmill",5:"clock",7:"water"}[run.lights[-1]])
 		if lights==3:
@@ -201,7 +232,10 @@ func _progress(game: Game) -> void:
 	is_in_wave=game.stage>=0 and not game.is_paused_wave
 	if is_in_wave and wave!=game.wave and game.stage!=11:
 		if game.wave==0:
-			say("started",2)
+			if run.story!=Stories.TRAIN and run.chapter==game.plan.points.size()-1:
+				say("leader"+str(run.story),4)
+			else:
+				say("started",2)
 		elif current!="rest":
 			say("again",2)
 	if is_in_wave and game.rest>2.5:
@@ -215,7 +249,7 @@ func _progress(game: Game) -> void:
 		if room>=0:
 			if room==17 and is_boss:
 				say("train",3)
-			elif room not in run.supplies:
+			elif room not in run.supplies and (room!=17 or run.story==Stories.TRAIN):
 				_lesson(game,"home"+str(room),3)
 		else:
 			stop()
@@ -279,7 +313,7 @@ func _navigation(game: Game) -> void:
 		else:
 			_lesson(game,"inside")
 		return
-	if game.zone==0 and game.encountered.has(0) and not is_key and not has_key_drop and _lesson(game,"pot",2):
+	if game.run.story==Stories.TRAIN and game.zone==0 and game.encountered.has(0) and not is_key and not has_key_drop and _lesson(game,"pot",2):
 		return
 	if here.distance_to(game.town.devices.bell)<395 and _lesson(game,"bell"):
 		return
@@ -308,7 +342,7 @@ func _navigation(game: Game) -> void:
 		return
 	if here.distance_to(C.zone(last_zone))<550 and last_zone not in last_seen:
 		last_seen[last_zone]=true
-		if last_zone>0 and last_zone not in game.run.lights and not (last_zone in [9,11] and is_fair):
+		if (game.run.story==Stories.TRAIN or last_zone not in [4,5,7,9,11]) and last_zone>0 and last_zone not in game.run.lights and not (last_zone in [9,11] and is_fair):
 			say("zone"+str(last_zone))
 			next_chat=time+16
 			return
@@ -329,6 +363,10 @@ func follow(game: Game,dt: float) -> void:
 			stop()
 	if _warn(game):
 		return
+	if current=="outside" and (not f.guard.active() or f.guard.outside==0):
+		stop()
+	if current=="tower" and game.nearby_tower(670)<0:
+		stop()
 	if current=="cast" and not f.is_aiming:
 		stop()
 	if current=="move" and travel_time>0.3 or current=="attack" and f.hero.attack>0 or current=="aim" and f.is_aiming:
@@ -341,6 +379,9 @@ func follow(game: Game,dt: float) -> void:
 		stop()
 	if current!="" and current in ["bridge","bridge_left","bridge_right","turn"] and (is_in_wave or game.is_blocked):
 		stop()
+	# 第一次看见发光箱时，宁可先停下闲聊，也要让孩子听到守塔的玩法。
+	if priority<=2 and not f.is_aiming and room<0 and not is_in_wave and travel_time>0.1 and "tower" not in game.run.growth.lessons and game.nearby_tower(510)>=0 and _lesson(game,"tower",2):
+		return
 	if current!="":
 		return
 	if not waiting.is_empty():
@@ -353,7 +394,11 @@ func follow(game: Game,dt: float) -> void:
 	_interact_hint(game)
 	if current!="":
 		return
+	if f.guard.active():
+		return
 	if room<0 and not is_in_wave:
+		if game.nearby_crate()>=0 and _lesson(game,"crate"):
+			return
 		if not is_key and time<12 and travel_time<0.2 and _lesson(game,"move"):
 			return
 		if f.enemies.any(func(z):return z.is_awake and z.pos.distance_to(f.hero.pos)<390):
@@ -361,7 +406,7 @@ func follow(game: Game,dt: float) -> void:
 				return
 			if f.cooldown==0 and _lesson(game,"aim"):
 				return
-		if not is_key and not game.encountered.has(0) and _lesson(game,"market"):
+		if game.run.story==Stories.TRAIN and not is_key and not game.encountered.has(0) and _lesson(game,"market"):
 			return
 		if game.run.is_key and game.run.lights.is_empty() and not game.is_marked and _lesson(game,"map"):
 			return

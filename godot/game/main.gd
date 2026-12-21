@@ -9,10 +9,15 @@ const World := preload("res://ui/world.gd")
 const Hud := preload("res://ui/hud.gd")
 const Combat := preload("res://game/combat.gd")
 const Guide := preload("res://game/guide.gd")
+const Stories := preload("res://game/stories.gd")
 const Score := preload("res://game/score.gd")
+const StoryFilm := preload("res://ui/story_film.gd")
 
+const Expedition := preload("res://ui/expedition/session.gd")
+var trip := Expedition.new()
 var world := World.new()
 var hud := Hud.new()
+var film := StoryFilm.new()
 var game: Adventure
 var town: Town
 var audio := []
@@ -35,6 +40,7 @@ var is_mouse_fire := false
 var is_button_fire := false
 var is_transitioning := false
 var stick_repeat := 0.0
+var hover_delay := 0.0
 var goal_walk := PackedVector2Array()
 var last_switch := -1
 var is_testing := false
@@ -46,7 +52,22 @@ func _ready() -> void:
 	hud.art=art
 	world.hide()
 	add_child(world)
+	add_child(film)
+	film.dialogue.connect(guide.menu)
+	film.ended.connect(_film_finished)
 	add_child(hud)
+	trip.art=art
+	trip.hide()
+	if save_path!=Journey.FILE:
+		trip.save_path=save_path+".trip"
+		trip.best_path=best_path+".trip"
+	trip.leave.connect(_home)
+	trip.effect.connect(_sound)
+	trip.say.connect(guide.menu)
+	trip.repeat_line.connect(guide.repeat)
+	trip.ending.connect(_play_film)
+	trip.select_story.connect(_select_trip_story)
+	add_child(trip)
 	for j in range(10):
 		var player := AudioStreamPlayer.new()
 		player.volume_db=-12
@@ -67,13 +88,39 @@ func _ready() -> void:
 	_home()
 
 func _exit_tree() -> void:
+	_stop_audio()
+
+func _stop_audio() -> void:
+	film.close()
 	guide.stop()
 	guide.player.stream=null
 	for player in audio:
 		player.stop()
 		player.stream=null
 
+func _select_trip_story() -> void:
+	guide.stop()
+	hud.show()
+	hud.screen("stories")
+	hud.cursor=0 if trip.is_series else trip.story+1
+
+func _open_trip() -> void:
+	guide.stop()
+	guide.waiting.clear()
+	hud.screen("expedition")
+	hud.hide()
+	goal_walk.clear()
+
 func _home() -> void:
+	trip.reset()
+	hud.show()
+	hud.is_expedition=false
+	hud.has_trip=trip.is_stored
+	hud.has_old_trip=trip.has_campaign and trip.saved.get("version")==Expedition.Progress.WALK_VERSION
+	hud.has_campaign=trip.has_campaign
+	hud.has_chapter=trip.has_chapter
+	hud.trip_error=trip.is_bad
+	film.close()
 	world.hide()
 	world.game=null
 	game=null
@@ -81,14 +128,17 @@ func _home() -> void:
 	hud.error=""
 	guide.stop()
 	music.encounter=0
-	var old := Journey.read(save_path)
-	hud.is_bad_save=Journey.exists(save_path) and not Journey.new().restore(old)
-	hud.saved={} if hud.is_bad_save else old
+	hud.is_bad_save=false
+	hud.saved={}
 	hud.best=Journey.read(best_path)
 	if not Journey.valid_seconds(hud.best.get("seconds")):
 		hud.best={}
-	if hud.is_bad_save:
-		hud.error="进度文件打不开。开始新冒险前会再次提醒你。"
+	hud.completed=Journey.completed(hud.best)
+	for family in [true,false]:
+		for id in Journey.completed(Journey.read(Expedition.Progress.best_path(trip.best_path,family))):
+			if id not in hud.completed:
+				hud.completed.append(id)
+	hud.completed.sort()
 
 	hud.screen("title")
 
@@ -111,10 +161,44 @@ func _save(action := "") -> bool:
 	guide.menu("retry_save")
 	return false
 
+func _play_film(story: int) -> void:
+	goal_walk.clear()
+	is_mouse_fire=false
+	is_button_fire=false
+	tapped=false
+	guide.stop()
+	guide.waiting.clear()
+	for player in audio:
+		player.stop()
+	world.hide()
+	hud.fade=0
+	hud.show()
+	hud.screen("film")
+	var gain := 0.0 if hud.is_muted or is_testing else 0.01
+	film.start(story,gain*hud.volumes.fx,gain*hud.volumes.music)
+	if hud.mode=="film" and not is_focused:
+		film.set_hold(true)
+
+func _film_finished() -> void:
+	if hud.mode!="film":
+		return
+	guide.stop()
+	guide.player.stream_paused=false
+	last_switch=Engine.get_process_frames()
+	if trip.run and trip.run.phase=="won":
+		_open_trip()
+		trip.show()
+		trip.since=0
+		return
+	hud.screen("win" if game else "archive")
+	if not game:
+		hud.cursor=hud.archive_index
+
 func _sync() -> void:
 	if game.run.is_won:
-		guide.menu("win")
-		hud.screen("win")
+		if hud.mode=="play" and _save("film"):
+			_play_film(game.run.story)
+		return
 	elif game.fight.hero.hp<=0:
 		guide.menu("retry" if not game.run.lights.is_empty() else ("key_safe" if game.run.is_key else "lost"))
 		hud.screen("lost")
@@ -126,6 +210,7 @@ func _sync() -> void:
 		_save()
 
 func begin(progress: Journey) -> void:
+	film.close()
 	card_delay=0
 	if not town:
 		town=Town.new()
@@ -189,7 +274,7 @@ func _cards() -> void:
 func _card_prompt() -> void:
 	is_card_prompt_due=false
 	var g := game.run.growth
-	var id: String = {"level":"level","station":"rare","chest":"item"}[g.source()]
+	var id := "defended"
 	if not g.is_skipped and id not in g.lessons:
 		guide.menu(id)
 		g.lessons.append(id)
@@ -211,7 +296,7 @@ func _take(index: int) -> void:
 		if not guide.waiting.is_empty():
 			guide.menu(guide.waiting.pop_front())
 		elif not game.run.growth.is_skipped and guide.time>=guide.cooldowns.get("chosen",0.0):
-			guide.menu("upgrade" if game.run.growth.rank(card)>1 else "chosen")
+			guide.menu("learn"+str(game.run.hero_id))
 			guide.cooldowns.chosen=guide.time+25
 		else:
 			guide.stop()
@@ -240,6 +325,9 @@ func _finish_action() -> void:
 	_sounds()
 
 func _sounds() -> void:
+	if game.run.is_won:
+		game.fight.sounds.clear()
+		return
 	for key in game.fight.sounds:
 		_sound(key)
 	game.fight.sounds.clear()
@@ -256,7 +344,8 @@ func _activate(command: String) -> void:
 		is_button_fire=false
 		tapped=false
 		last_switch=Engine.get_process_frames()
-		_sound("tower-chime" if command=="start" else "block")
+		if hud.mode!="film" and before!="film":
+			_sound("tower-chime" if command=="start" else "block")
 
 func _execute(command: String) -> void:
 	match command:
@@ -278,7 +367,7 @@ func _execute(command: String) -> void:
 			var saved := Journey.new()
 			if saved.restore(hud.saved):
 				begin(saved)
-				if hud.saved.version==1 and not game.is_dirty and hud.mode=="play":
+				if hud.saved.version<3 and not game.is_dirty and hud.mode=="play":
 					_save()
 			else:
 				hud.error="无法继续，上次进度读取失败"
@@ -290,6 +379,21 @@ func _execute(command: String) -> void:
 			hud.error=""
 			guide.stop()
 			hud.screen(previous_menu)
+		"guidebook":
+			_open_trip()
+			trip.show()
+			trip._switch("manual")
+		"venture":
+			hud.error=""
+			hud.is_expedition=true
+			hud.screen("choose")
+			guide.menu("select")
+		"carry","carry_chapter":
+			if trip.resume_saved(command=="carry_chapter"):
+				_open_trip()
+				guide.menu("resume")
+			else:
+				hud.error="没能打开冒险进度，原文件已保留。"
 		"new","choose":
 			hud.error=""
 			if game and game.run.is_won:
@@ -297,19 +401,14 @@ func _execute(command: String) -> void:
 			hud.screen("choose")
 			guide.menu("select")
 		"go":
-			if Journey.exists(save_path):
+			if not hud.is_expedition and Journey.exists(save_path):
 				hud.screen("replace")
 				guide.menu("replace")
 			else:
 				_execute("start")
 		"start":
-			var fresh := Journey.new()
-			fresh.hero_id=hud.selection
-			if fresh.save(save_path):
-				begin(fresh)
-			else:
-				hud.error="还不能保存进度，请检查磁盘空间"
-				guide.menu("retry_save")
+			hud.screen("stories")
+			guide.menu("keeper")
 		"play": _resume()
 		"retry":
 			game.retry()
@@ -324,10 +423,27 @@ func _execute(command: String) -> void:
 				guide.stop()
 				if command=="pause":
 					guide.say("pause",1,30)
+				else:
+					guide.map_opened(game)
 		"mute":
 			hud.is_muted=not hud.is_muted
 			_options()
-		"repeat": guide.repeat()
+		"archive":
+			if hud.mode=="title" and not hud.completed.is_empty():
+				guide.stop()
+				hud.screen("archive")
+		"film":
+			if game and game.run.is_won:
+				_play_film(game.run.story)
+		"skip_film":
+			if hud.mode=="film":
+				film.close()
+				_film_finished()
+		"repeat":
+			if hud.mode=="win":
+				_play_film(game.run.story)
+			else:
+				guide.repeat()
 		"skip":
 			guide.skip(game)
 			_save()
@@ -347,12 +463,33 @@ func _execute(command: String) -> void:
 				game.fight.cast()
 				_finish_action()
 		"follow":
+			goal_walk.clear()
 			game.select_goal()
 			game._refresh_route(0)
 			_resume()
 		"interact": _interact()
 		_:
-			if command.begins_with("hero"):
+			if command.begins_with("watch") and hud.mode=="archive":
+				var index := int(command.trim_prefix("watch"))
+				if index in hud.completed:
+					hud.archive_index=hud.completed.find(index)
+					_play_film(index)
+			elif (command.begins_with("story") or command=="campaign") and hud.mode=="stories":
+				if hud.is_expedition:
+					_open_trip()
+					trip.is_pad=hud.is_pad
+					var is_series := command=="campaign"
+					trip.prepare(hud.selection,0 if is_series else int(command.trim_prefix("story")),is_series)
+					return
+				var fresh := Journey.new()
+				fresh.hero_id=hud.selection
+				fresh.story=int(command.trim_prefix("story"))
+				if fresh.save(save_path):
+					begin(fresh)
+				else:
+					hud.error="还不能保存进度，请检查磁盘空间"
+					guide.menu("retry_save")
+			elif command.begins_with("hero"):
 				hud.selection=int(command.trim_prefix("hero"))
 				hud.cursor=hud.selection
 				guide.menu("choose"+str(hud.selection))
@@ -372,16 +509,37 @@ func _execute(command: String) -> void:
 					guide.menu("welcome")
 				elif volume_id=="fx":
 					_sound("flower")
+			elif command.begins_with("tower") and hud.mode=="map":
+				if game.fight.guard.active() or game.stage>=0:
+					game.message("先完成当前战斗，再选下一座塔")
+				else:
+					game.mark_tower(int(command.trim_prefix("tower")))
+					goal_walk.clear()
+					game._refresh_route(0)
+					game.message("出门后跟着精灵走" if game.room_id>=0 else "跟着精灵去"+game.target_name())
+				_resume()
 			elif command.begins_with("mark"):
 				var index := int(command.trim_prefix("mark"))
-				game.set_goal(index-12 if index>=12 else index,index>=12,true)
+				if index==game.plan.zones[game.plan.step(game.run)] and not game.run.is_boss:
+					game.select_goal()
+				else:
+					game.set_goal(index-12 if index>=12 else index,index>=12,true)
 				game._refresh_route(0)
 				game.message("已标记 "+game.target_name() if game.room_id<0 else "出门后跟着精灵走")
 				_resume()
 
 func _exit() -> void:
+	if process_mode==Node.PROCESS_MODE_DISABLED:
+		return
+	if hud.mode=="expedition" and not trip.save():
+		return
 	if _save("quit"):
-		get_tree().quit()
+		# 停掉十条分轨后，给混音线程留出归还播放资源的时间。
+		process_mode=Node.PROCESS_MODE_DISABLED
+		_stop_audio()
+		music.stop()
+		var tree := get_tree()
+		tree.create_timer(0.08,true,false,true).timeout.connect(tree.quit)
 
 func _notification(what: int) -> void:
 	if not is_node_ready() or is_testing:
@@ -392,6 +550,9 @@ func _notification(what: int) -> void:
 		is_focused=true
 		guide.is_focused=true
 		music.is_focused=true
+		if hud.mode=="film":
+			film.set_hold(false)
+			guide.player.stream_paused=false
 	if what==NOTIFICATION_APPLICATION_FOCUS_OUT:
 		is_focused=false
 		guide.is_focused=false
@@ -401,9 +562,15 @@ func _notification(what: int) -> void:
 		is_space_down=false
 		is_shoulder_down=false
 		tapped=false
-		guide.stop()
+		if hud.mode=="film":
+			film.set_hold(true)
+			guide.player.stream_paused=true
+		else:
+			guide.stop()
 		for player in audio:
 			player.stop()
+		if hud.mode=="expedition":
+			trip.focus_lost()
 		if hud.mode=="play":
 			hud.screen("pause")
 			_save()
@@ -418,9 +585,10 @@ func _cancel() -> void:
 				_activate("pause")
 		"cards": _activate("pause")
 		"map","pause": _activate("play")
-		"choose": _activate("back")
+		"choose","archive": _activate("back")
+		"film": _activate("skip_film")
 		"help","options","bag": _activate("close")
-		"replace": _activate("choose")
+		"replace","stories": _activate("choose")
 
 func _pad_axis() -> Vector2:
 	var pads := Input.get_connected_joypads()
@@ -435,12 +603,16 @@ func _pressed(button: int) -> bool:
 			return true
 	return false
 
-func _move(dt: float, fire: bool, sprint: bool) -> Vector2:
+func _axis(is_picking := false) -> Vector2:
 	var v := _pad_axis()
-	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT) or _pressed(JOY_BUTTON_DPAD_LEFT): v.x-=1
-	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT) or _pressed(JOY_BUTTON_DPAD_RIGHT): v.x+=1
+	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT) or (not is_picking and _pressed(JOY_BUTTON_DPAD_LEFT)): v.x-=1
+	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT) or (not is_picking and _pressed(JOY_BUTTON_DPAD_RIGHT)): v.x+=1
 	if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP) or _pressed(JOY_BUTTON_DPAD_UP): v.y-=1
 	if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN) or _pressed(JOY_BUTTON_DPAD_DOWN): v.y+=1
+	return v.limit_length()
+
+func _move(dt: float, fire: bool, sprint: bool) -> Vector2:
+	var v := _axis()
 	if not v.is_zero_approx():
 		goal_walk.clear()
 		return v.limit_length()
@@ -483,6 +655,8 @@ func _navigate(x: int, y: int) -> void:
 			_activate(id.left(-1)+("+" if x>0 else "-"))
 		return
 	hud.navigate(x,y)
+	if hud.mode=="stories" and hud.selected().begins_with("story"):
+		guide.menu(hud.selected())
 	if hud.mode=="choose" and hud.cursor<4:
 		guide.menu("choose"+str(hud.selection))
 
@@ -495,10 +669,16 @@ func _input(event: InputEvent) -> void:
 		if is_shoulder_down and event.pressed:
 			return
 		is_shoulder_down=event.pressed
+	if hud.mode=="expedition" and not (event is InputEventKey and event.keycode in [KEY_F,KEY_F11]):
+		trip.handle(event,_axis())
+		return
 	if event is InputEventJoypadMotion and absf(event.axis_value)>0.3:
 		hud.is_pad=true
 	if event is InputEventMouseMotion:
-		hud.hover=hud.at(hud.to_local(event.position))
+		var button := hud.at(hud.to_local(event.position))
+		if hud.hover!=button:
+			hover_delay=0.34
+			hud.hover=button
 		return
 	if event is InputEventMouseButton:
 		hud.is_pad=false
@@ -506,6 +686,8 @@ func _input(event: InputEvent) -> void:
 			return
 		if event.button_index==MOUSE_BUTTON_RIGHT:
 			is_mouse_fire=event.pressed and hud.mode=="play"
+			if is_mouse_fire:
+				tapped=true
 		if event.button_index==MOUSE_BUTTON_LEFT:
 			is_button_fire=false
 			if not event.pressed:
@@ -539,6 +721,13 @@ func _input(event: InputEvent) -> void:
 	if key==KEY_ESCAPE or btn==JOY_BUTTON_B or btn==JOY_BUTTON_START:
 		_cancel()
 		return
+	if hud.mode=="film":
+		# 留出最后一次互动的松键时间，防止连按登车直接跳过短片。
+		if hud.since>=0.4 and (key in [KEY_SPACE,KEY_ENTER,KEY_KP_ENTER] or btn==JOY_BUTTON_A):
+			_activate("skip_film")
+		return
+	if hud.mode=="win" and hud.since<0.3 and (key in [KEY_SPACE,KEY_ENTER,KEY_KP_ENTER] or btn==JOY_BUTTON_A):
+		return
 	if key==KEY_M or btn==JOY_BUTTON_BACK:
 		if hud.mode in ["map","play"]:
 			_activate("map" if hud.mode=="play" else "play")
@@ -552,7 +741,7 @@ func _input(event: InputEvent) -> void:
 		if key in [KEY_1,KEY_2,KEY_3]:
 			_activate("card"+str(key-KEY_1))
 			return
-	if (key==KEY_R or btn==JOY_BUTTON_RIGHT_STICK) and hud.mode in ["play","cards","help","lost","win"]:
+	if (key==KEY_R or btn==JOY_BUTTON_RIGHT_STICK) and hud.mode in ["play","cards","help","lost","win","stories","choose"]:
 		_activate("repeat")
 		return
 	if hud.mode=="play":
@@ -587,14 +776,42 @@ func _input(event: InputEvent) -> void:
 	elif key in [KEY_DOWN,KEY_S] or btn==JOY_BUTTON_DPAD_DOWN:
 		_navigate(0,1)
 
+func _menu_voice(dt: float) -> void:
+	if not is_focused or hud.mode not in ["stories","choose"]:
+		return
+	var stories := hud.mode=="stories"
+	var item := "story" if stories else "hero"
+	var line := "story" if stories else "choose"
+	if hud.hover.begins_with(item):
+		# 鼠标经过一整列时，只介绍最后停下来的那一项。
+		if hover_delay<=0:
+			return
+		hover_delay-=dt
+		var id := line+hud.hover.trim_prefix(item)
+		if hover_delay<=0 and guide.current!=id:
+			guide.menu(id)
+	elif guide.current=="" and guide.previous==("keeper" if stories else "select") and hud.hover=="":
+		guide.menu(line+str(0 if stories else hud.selection))
+
 func _physics_process(dt: float) -> void:
-	guide.tick(dt)
+	if hud.mode!="film" or is_focused:
+		guide.tick(dt)
+	_menu_voice(dt)
 	if hud.mode=="cards" and is_card_prompt_due and guide.current=="":
 		_card_prompt()
 		if game.is_dirty:
 			_save()
 	card_delay=maxf(0,card_delay-dt)
-	music.balance(game,hud.mode,dt,0.0 if hud.is_muted else hud.volumes.music/100.0,guide.player.playing)
+	if hud.mode=="film":
+		film.balance(dt,guide.player.playing)
+	music.balance(game,hud.mode,dt,0.0 if hud.is_muted else hud.volumes.music/100.0,guide.player.playing,trip.run if hud.mode=="expedition" else null)
+	if hud.mode=="expedition":
+		trip.guide_line=Guide.Lines.TEXT.get(guide.current,"")
+		var is_picking := trip.screen() in ["walk","inside"] and (not trip.run.card_sets.is_empty() or trip.run.is_working())
+		var direction := _axis(is_picking) if trip.screen() in ["walk","fight","inside"] else _pad_axis()
+		var is_sprinting := Input.is_key_pressed(KEY_SHIFT) or (not is_picking and Input.get_connected_joypads().any(func(pad):return Input.get_joy_axis(pad,JOY_AXIS_TRIGGER_RIGHT)>0.45))
+		trip.advance(dt,direction,Input.is_key_pressed(KEY_J),is_sprinting)
+		return
 	if hud.mode!="play":
 		stick_repeat-=dt
 		var stick := _pad_axis()
@@ -612,7 +829,7 @@ func _physics_process(dt: float) -> void:
 	var step := dt*(0.21 if guide.practice>0 else 1.0)
 	game.update(step,_move(step,fire,sprint),fire,sprint)
 	_sounds()
-	if game.fight.hero.hp>0:
+	if game.fight.hero.hp>0 and not game.run.is_won:
 		guide.follow(game,dt)
 	_sync()
 	world.follow(step)

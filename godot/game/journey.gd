@@ -2,10 +2,15 @@ extends RefCounted
 
 const C := preload("res://game/catalog.gd")
 const Growth := preload("res://game/growth.gd")
+const Stories := preload("res://game/stories.gd")
 const FILE := "user://valley-v1.json"
 const BEST := "user://valley-record.json"
 var growth := Growth.new()
 var hero_id := 0
+var story := Stories.TRAIN
+var is_legacy_layout := false
+var chapter := 0
+var camp := -1
 var is_key := false
 var lights: Array = []
 var supplies: Array = []
@@ -25,21 +30,17 @@ func hero() -> Dictionary:
 	return C.HEROES[hero_id]
 
 func max_hp() -> int:
-	return hero().hp + (20 if supplies.has(15) else 0) + growth.rank("heart")*12 + growth.rank("apple")*8
+	return hero().hp+growth.rank("heart")*20
 
 func speed() -> float:
-	var multiplier := 1.15 if lights.has(4) else 1.0
-	if supplies.has(1):
-		multiplier += 0.06
-	return hero().speed * (multiplier + growth.rank("boots")*0.06 + growth.rank("feather")*0.03)
+	return hero().speed*(1.0+growth.rank("boots")*0.12)
 
 func cooldown() -> float:
-	return C.cooldown(hero(),lights) - (1 if supplies.has(6) else 0) - growth.rank("echo")*2
+	return hero().cd-growth.rank("echo")
 
 func light(station: int) -> void:
 	if station in C.STATIONS and station not in lights:
 		lights.append(station)
-		growth.pending.append("station:"+str(station))
 
 func targets() -> Array:
 	if not is_key:
@@ -49,7 +50,7 @@ func targets() -> Array:
 	return [11] if is_fair else [9]
 
 func snapshot() -> Dictionary:
-	return {"version":2,"growth":growth.snapshot(),"hero":hero_id,"key":is_key,"lights":lights.duplicate(),
+	return {"version":3,"story":story,"legacy_layout":is_legacy_layout,"chapter":chapter,"camp":camp,"growth":growth.snapshot(),"hero":hero_id,"key":is_key,"lights":lights.duplicate(),
 		"latch":is_latch_open,"cart":is_cart_moved,"supplies":supplies.duplicate(),"fair":is_fair,"boss":is_boss,"checkpoint":last,
 		"seconds":elapsed,"kills":kills,"retries":retries,"shields":shields,"lanterns":lanterns}
 
@@ -67,7 +68,7 @@ static func _valid_ids(value, allowed: Array) -> bool:
 	return true
 
 func restore(data: Dictionary) -> bool:
-	if not _integer(data.get("version"),2) or data.version<1 or not _integer(data.get("hero"),C.HEROES.size()-1):
+	if not _integer(data.get("version"),3) or data.version<1 or not _integer(data.get("hero"),C.HEROES.size()-1):
 		return false
 	if not _valid_ids(data.get("lights"),C.STATIONS) or not _valid_ids(data.get("supplies"),range(17)):
 		return false
@@ -82,27 +83,56 @@ func restore(data: Dictionary) -> bool:
 			return false
 	if not valid_seconds(data.get("seconds")):
 		return false
-	if data.lanterns>3 or data.shields>Growth.SHIELD_LIMIT or data.boss and not data.fair or data.fair and data.lights.size()!=3:
+	if data.lanterns>3 or data.shields>Growth.SHIELD_LIMIT:
 		return false
+	var mission := Stories.TRAIN
+	var step := 0
+	var saved_camp := -1
+	if data.version==3:
+		if not _integer(data.get("story"),Stories.TRAIN) or not data.get("legacy_layout",true) is bool:
+			return false
+		mission=int(data.story)
+		if not _integer(data.get("chapter"),Stories.TASKS[mission].size()-1):
+			return false
+		if not (data.get("camp") is int or data.get("camp") is float) or not _integer(data.camp+1,Growth.TOWER_COUNT):
+			return false
+		step=int(data.chapter)
+		saved_camp=int(data.camp)
 	var checkpoint := 1
-	if data.key:
-		checkpoint = 0
-	elif data.lights.size()>0:
-		return false
-	if not data.lights.is_empty():
-		checkpoint = int(data.lights[-1])
-	if data.fair:
-		checkpoint = 9
-	if data.boss:
-		checkpoint = 11
+	if mission==Stories.TRAIN:
+		if step!=0 or data.boss and not data.fair or data.fair and data.lights.size()!=3:
+			return false
+		if data.key:
+			checkpoint=0
+		elif data.lights.size()>0:
+			return false
+		if not data.lights.is_empty():
+			checkpoint=int(data.lights[-1])
+		if data.fair:
+			checkpoint=9
+		if data.boss:
+			checkpoint=11
+	else:
+		if data.key or data.boss or data.fair or data.checkpoint>=C.ZONES.size():
+			return false
+		if mission==Stories.PARK:
+			if data.lights.size()!=clampi(step-1,0,2) or step>=2 and int(data.lights[0]) not in [4,5] or step>=3 and data.lights[1]!=7:
+				return false
+		elif not data.lights.is_empty():
+			return false
+		if step>0:
+			checkpoint=int(data.checkpoint)
 	if checkpoint!=int(data.checkpoint):
 		return false
 	var progress := Growth.new()
-	if data.version==1:
-		for station in data.lights:
-			progress.pending.append("station:"+str(int(station)))
-	elif not data.get("growth") is Dictionary or not progress.restore(data.growth,int(data.hero),data.lights):
+	if data.version>1 and (not data.get("growth") is Dictionary or not progress.restore(data.growth,int(data.hero),Growth.TOWER_COUNT,data.version==2)):
 		return false
+	if saved_camp>=0 and saved_camp not in progress.defended:
+		return false
+	story=mission
+	is_legacy_layout=data.version==3 and data.get("legacy_layout",true)
+	chapter=step
+	camp=saved_camp
 	growth=progress
 	hero_id = int(data.hero)
 	is_key = data.key
@@ -126,7 +156,10 @@ static func valid_seconds(value) -> bool:
 
 static func _web_store(path: String):
 	if OS.has_feature("web") and path.begins_with("user://"):
-		return JavaScriptBridge.get_interface("valleyRecords")
+		# 普通网页没有专用存档接口，直接使用本地存储。
+		var browser := JavaScriptBridge.get_interface("window")
+		if browser and browser.hasOwnProperty("valleyRecords"):
+			return browser.valleyRecords
 	return null
 
 static func exists(path: String) -> bool:
@@ -172,9 +205,9 @@ func save(path: String = FILE) -> bool:
 		if store:
 			return store.putRecord(path.get_file(),"")
 		return not FileAccess.file_exists(path) or DirAccess.remove_absolute(path)==OK
-	# 只在首次升级本游戏 v1 文件时留下原档，写失败不覆盖旧进度。
+	# 只在升级本游戏旧版文件时留下原档，写失败不覆盖旧进度。
 	var previous := read(path)
-	if previous.get("version")==1:
+	if _integer(previous.get("version"),2) and previous.version>=1:
 		var backup := path+".bak"
 		var store = _web_store(path)
 		if store:
@@ -198,9 +231,30 @@ func save(path: String = FILE) -> bool:
 			return false
 	return write(path,snapshot())
 
+static func completed(data: Dictionary) -> Array[int]:
+	var result: Array[int]=[]
+	var records = data.get("stories",{})
+	if not records is Dictionary:
+		return result
+	if records.is_empty() and valid_seconds(data.get("seconds")):
+		result.append(Stories.TRAIN)
+	for i in Stories.TITLES.size():
+		var item = records.get(str(i),{})
+		if item is Dictionary and valid_seconds(item.get("seconds")):
+			result.append(i)
+	return result
+
 func record(path: String = BEST) -> bool:
 	var data := read(path)
-	var old = data.get("seconds")
-	if valid_seconds(old) and old>0 and old<=elapsed:
+	# 不同长度的故事单独计时。旧记录只属于末班车。
+	var records = data.get("stories",{})
+	if not records is Dictionary:
+		records={}
+	if records.is_empty() and valid_seconds(data.get("seconds")):
+		records[str(Stories.TRAIN)]={"seconds":data.seconds,"hero":data.get("hero",0),"kills":data.get("kills",0)}
+	var id := str(story)
+	var previous = records.get(id,{})
+	if previous is Dictionary and valid_seconds(previous.get("seconds")) and previous.seconds>0 and previous.seconds<=elapsed:
 		return true
-	return write(path,{"seconds":elapsed,"hero":hero_id,"kills":kills})
+	records[id]={"seconds":elapsed,"hero":hero_id,"kills":kills}
+	return write(path,{"stories":records,"story":story,"seconds":elapsed,"hero":hero_id,"kills":kills})
