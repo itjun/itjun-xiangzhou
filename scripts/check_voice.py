@@ -8,7 +8,7 @@ import math
 import re
 import subprocess
 
-from voice import MANIFEST, MODEL, OUT, SOURCE, VOICE
+from voice import MANIFEST, OUT, SOURCE, source_hash, speaker
 
 
 def measure(file):
@@ -39,19 +39,19 @@ def main():
     rows = []
     for key, sentence in lines.items():
         file = OUT / (key+".mp3")
-        fingerprint = hashlib.sha256((MODEL+VOICE+"0.97"+sentence).encode()).hexdigest()
+        fingerprint = source_hash(key, sentence)
         if manifest[key] != {"source": fingerprint, "sha256": hashlib.sha256(file.read_bytes()).hexdigest()}:
             issues.append(f"台词或文件已变更 {key}")
         seconds, peak, lufs, start = measure(file)
         if peak >= -0.1 or abs(lufs + 19) > 1.7 or start > 165 or not 0.6 < seconds < 9:
             issues.append(f"检查 {key} 峰值 {peak} dBFS, 响度 {lufs} LUFS, 起音 {start} ms, 时长 {seconds}s")
-        rows.append((key, sentence, seconds, peak, lufs, start))
+        rows.append((key, sentence, seconds, peak, lufs, start, speaker(key)[0]))
     with open(args.report, "w", encoding="utf-8-sig", newline="") as out:
         writer = csv.writer(out)
-        writer.writerow(["编号", "字幕", "时长（秒）", "峰值 dBFS", "响度 LUFS", "起音（毫秒）"])
+        writer.writerow(["编号", "字幕", "时长（秒）", "峰值 dBFS", "响度 LUFS", "起音（毫秒）", "音色"])
         writer.writerows(rows)
     print(len(rows), "条，合计", round(sum(row[2] for row in rows), 2), "秒，最大起音延迟",
-          max(row[-1] for row in rows), "毫秒。响度区间", min(row[4] for row in rows), max(row[4] for row in rows))
+          max(row[5] for row in rows), "毫秒。响度区间", min(row[4] for row in rows), max(row[4] for row in rows))
     if issues:
         raise SystemExit("\n".join(issues))
 
