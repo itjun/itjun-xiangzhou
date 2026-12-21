@@ -60,13 +60,16 @@ func intro() -> void:
 	await wait_frames(132)
 	tap(KEY_ENTER)
 	await wait_frames(1)
+	check(app.hud.mode=="stories","爷爷介绍故事")
+	await wait_frames(140)
+	tap(KEY_ENTER)
+	await wait_frames(1)
 	check(app.hud.mode=="play","从首页出发")
 	var f := app.game.fight
 	f.enemies.clear()
 	app.game.ambush_delay=44
 	app.game.random.seed=434
 	f.rng.seed=623
-	app.game.run.growth.seed_value=266
 	await wait_frames(213)
 	app.goal_walk=f.map.path(f.hero.pos,f.hero.pos+Vector2(-185,0))
 	await wait_frames(47)
@@ -88,12 +91,18 @@ func intro() -> void:
 	tap(KEY_K)
 	await wait_frames(1)
 	app.is_mouse_fire=true
-	check(await wait_for("cards",320),"击败三只追兵奖励升级卡")
-	check(await wait_for("level",180),"说完大招再介绍选卡")
+	await wait_frames(165)
+	check(app.hud.mode=="play" and app.game.run.growth.pending.is_empty(),"打怪不打断战斗")
+	app.is_mouse_fire=false
+	app.goal_walk=f.map.path(f.hero.pos,app.game.plan.towers[0]+Vector2(0,40))
+	await wait_frames(220)
+	app.is_mouse_fire=true
+	check(await wait_for("cards",930),"守住生存塔")
+	check(await wait_for("defended",180),"介绍选卡")
 	await wait_frames(152)
 	tap(KEY_1)
 	await wait_frames(92)
-	check(app.game.run.growth.level>=2 and not app.game.run.growth.ranks.is_empty(),"确认选卡")
+	check(app.game.run.growth.defended.size()==1 and not app.game.run.growth.ranks.is_empty(),"确认选卡")
 
 func combat(id: int) -> void:
 	var progress := Journey.new()
@@ -156,10 +165,10 @@ func treasure() -> void:
 	app.begin(progress)
 	var game := app.game
 	var f := game.fight
-	# 独立的探索练习，只清掉路上的追兵。走路、进门、物资和三选一均使用正式流程。
+	# 独立的探索练习，只清掉路上的追兵。走路、进门、物资和宝箱均使用正式流程。
 	f.enemies.clear()
 	game.ambush_delay=55
-	f.hero.hp-=30
+	f.hero.hp-=65
 	await wait_frames(70)
 	if not await approach(C.door(0),"enter"):
 		return
@@ -175,9 +184,7 @@ func treasure() -> void:
 		return
 	await wait_frames(29)
 	tap(KEY_E)
-	check(await wait_for("item",30) and app.hud.mode=="cards","宝箱三选一")
-	await wait_frames(151)
-	tap(KEY_1)
+	check(app.hud.mode=="play" and game.run.growth.pending.is_empty(),"宝箱只发物资")
 	await wait_frames(45)
 	check(not game.has_chest() and 0 in game.run.growth.opened and 0 not in game.run.supplies,"红箱已开，竹箱未领")
 	if not await approach(f.map.loot,"loot"):

@@ -72,7 +72,7 @@ func play(segment: String, time: float) -> void:
 	var game := app.game
 	var f := game.fight
 	if app.hud.mode=="cards":
-		app._take(game.run.growth.level%3)
+		app._take(game.run.growth.defended.size()%3)
 		return
 	if app.hud.mode=="pause":
 		resumed+=1

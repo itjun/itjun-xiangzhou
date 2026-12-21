@@ -12,8 +12,8 @@ ROOT = Path(__file__).resolve().parents[1]
 PROJECT = ROOT / "godot"
 OUT = ROOT / "release" / "valley"
 LICENSES = ("OFL.txt", "GODOT.txt")
-TESTS = ("assets", "routes", "rooms", "navigation", "combat", "abilities", "checkpoints", "growth",
-         "controls", "teaching", "narration", "journey")
+TESTS = ("assets", "routes", "rooms", "navigation", "combat", "abilities", "checkpoints", "growth", "guardians",
+         "controls", "teaching", "narration", "journey", "expedition", "encounters", "chapters", "expeditionui", "fieldplay", "ledger", "valley", "hands", "seamless", "errands", "family")
 
 
 def find_godot():

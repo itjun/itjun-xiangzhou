@@ -96,6 +96,29 @@ func run() -> void:
 	await shot("title")
 	app._activate("new")
 	await shot("choose")
+	app._activate("start")
+	await shot("stories")
+	if "missions" in args:
+		await missions()
+		quit(1 if errors else 0)
+		return
+	start()
+	for i in 3:
+		var g := app.game
+		var spot := g.plan.towers[i]
+		locate(spot+Vector2(95,75))
+		app.guide.menu("tower")
+		await shot("box-%d"%i)
+		g.fight.guard.begin(g,i)
+		for k in 182:
+			g.update(DT,Vector2.ZERO,true,false)
+		app.guide.menu(["life","attack_tower","conquest"][g.fight.guard.kind])
+		app.world.follow(0,true)
+		await shot("tower-%d"%i)
+		start()
+	locate(C.world(646,596))
+	app.guide.stop()
+	await shot("roads")
 	start()
 	await shot("orchard")
 	locate(C.door(0))
@@ -132,7 +155,7 @@ func run() -> void:
 	await shot("book")
 	app._activate("close")
 	app._activate("play")
-	app.game.run.growth.earn(3)
+	app.game.run.growth.award(0,app.game.run.hero_id)
 	app.game._deal()
 	app._cards()
 	app.hud.since=1
@@ -152,6 +175,36 @@ func run() -> void:
 			DirAccess.remove_absolute(path)
 	quit(1 if errors else 0)
 
+func missions() -> void:
+	for story in 4:
+		var run := Journey.new()
+		run.story=story
+		run.hero_id=story
+		run.growth.seed_value=317
+		app.begin(run)
+		var game := app.game
+		locate(game.plan.points[0]+Vector2(128,32))
+		await shot("mission-%d"%story)
+		run.chapter=game.plan.points.size()-1
+		game.select_goal()
+		run.growth.ranks[run.hero().id+"_companion"]=1
+		run.growth.ranks[run.hero().id+"_orbit"]=1
+		locate(game.plan.points[-1])
+		app._activate("interact")
+		for n in 24:
+			app._physics_process(DT)
+		app.world.follow(0,true)
+		await shot("leader-%d"%story)
+		run.is_won=true
+		game.is_dirty=true
+		app._sync()
+		await shot("film-%d"%story)
+		app._activate("skip_film")
+		await shot("ending-%d"%story)
+	for file in [app.save_path,app.options_path,app.best_path]:
+		if FileAccess.file_exists(file):
+			DirAccess.remove_absolute(file)
+
 func chests() -> void:
 	var f := app.game.fight
 	app.guide.stop()
@@ -165,11 +218,7 @@ func chests() -> void:
 	app._activate("play")
 	locate(at)
 	app.game.interact()
-	app._cards()
-	app.hud.since=1
 	await shot("treasure")
-	app.card_delay=0
-	app._take(0)
 	app.guide.stop()
 	locate(here)
 	if app.game.has_chest() or not 0 in app.game.run.growth.opened:
@@ -256,6 +305,8 @@ func scenes() -> void:
 		game.stage=id
 		game.wave=1
 		game._finish_wave()
+		if id!=9:
+			game.run.growth.award([4,5,7].find(id),game.run.hero_id)
 		game._deal()
 		if id!=9:
 			app._cards()
@@ -307,4 +358,6 @@ func scenes() -> void:
 		printerr("上车未成功")
 		errors+=1
 	app._sync()
+	await shot("film-train")
+	app._activate("skip_film")
 	await shot("win")

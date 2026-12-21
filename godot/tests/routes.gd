@@ -28,6 +28,23 @@ func walk(map, a: Vector2, b: Vector2, label: String) -> void:
 func _initialize() -> void:
 	var town := Town.new()
 	var start := C.zone(1)
+	check(C.SIZE==Vector2(24576,10240),"镇图比例")
+	print("物件 ",town.obstacles.size()," 假屋 ",town.decorations," 街边 ",town.streets.size()," 野生树石 ",town.wild_plants)
+	check(town.decorations<=12 and town.streets.size()<=120 and town.wild_plants<=3000,"街道减密")
+	const Tale := preload("res://game/expedition/tale.gd")
+	var past := []
+	for chapter in 5:
+		Tale.bounds_for(town,Tale.region(chapter),chapter)
+		var opened := []
+		for zone in C.ZONES.size():
+			if Tale.accessible(chapter,C.zone(zone)):
+				opened.append(zone)
+				check(not town.path(start,C.zone(zone)).is_empty(),"可回头 "+str(zone))
+		check(opened.size()==[2,6,9,10,12][chapter] and past.all(func(id):return id in opened),"渐进开放 "+str(opened))
+		past=opened
+		for stage in range(1,Tale.Plan.LENGTH[chapter]+1):
+			for site in Tale.new().sites(town,chapter,stage,1022,[],{},0):
+				check(town.visible_ground(site.at),"屋顶遮挡 "+site.name)
 	for z in C.ZONES.size():
 		walk(town,start,C.zone(z),C.ZONES[z][0])
 	for id in C.HOUSES.size():

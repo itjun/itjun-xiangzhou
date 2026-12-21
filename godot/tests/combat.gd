@@ -56,20 +56,23 @@ func skills(id: int) -> void:
 		if id==1 and j==39:
 			check(edge.freeze>1.8 and edge.freeze<=2,"末排冰棱命中时冻结两秒")
 	check(f.skill_time==0 and f.magic.origin==start,name+" 招式位置不跟着脚底走")
-	check(edge.hp<edge.maximum and other.hp==other.maximum,name+" 打到预览边界内敌人，不伤背后目标")
+	if id!=3:
+		check(edge.hp<edge.maximum and other.hp==other.maximum,name+" 打到预览边界内敌人，不伤背后目标")
 	match id:
 		0: check(f.magic.victims.size()==1 and edge.maximum-edge.hp==98,"飞来骨逐个标记")
 		1: check(edge.maximum-edge.hp==112,"冰棱重叠只各算一次伤害")
 		2: check(f.magic.points.size()==5 and edge.hp==0,"花海连爆")
-		3: check(f.magic.rays.size()==3 and edge.maximum-edge.hp==63,"三道独立月刃")
+		3:
+			check(f.magic.rays.size()==3 and f.magic.next_event==3 and edge.maximum-edge.hp==32,"首轮三道风刃只命中边界内的追兵一次")
+			check(other.maximum-other.hp==64,"向右跑动后，两轮风刃找到了新进入范围的追兵")
 	f.enemies.clear()
 	f.run.lights=[5]
-	check(f.run.cooldown()==info.cd-2,name+" 钟楼奖励")
+	check(f.run.cooldown()==info.cd,name+" 钟楼不改冷却")
 	f.run.lights.append(4)
-	check(is_equal_approx(f.run.speed(),info.speed*1.15),name+" 风车奖励")
+	check(is_equal_approx(f.run.speed(),info.speed),name+" 风车不改速度")
 	f.run.lights.append(7)
 	f.update(DT,Vector2.ZERO,true,false)
-	check(f.shots.size()==1 and f.shots[0].left==(3 if id in [0,3] else 2),name+" 穿透奖励")
+	check(f.shots.size()==1 and f.shots[0].left==(2 if id in [0,3] else 1),name+" 水车不改穿透")
 
 func shots() -> void:
 	for id in 4:

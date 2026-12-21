@@ -66,8 +66,21 @@ func mount() -> void:
 	await process_frame
 	await process_frame
 
+# 旧探索的教学、旧牌组和存档仍做独立回归，不能把旧入口放回标题页。
+func resume_exploration() -> void:
+	app.hud.saved=Journey.read(app.save_path)
+	app._activate("continue")
+	await process_frame
+	await process_frame
+
 func pages() -> void:
-	await click("help")
+	await click("guidebook")
+	check(app.trip.screen()=="manual","首页展示合并后的冒险手册")
+	await tap(KEY_ESCAPE)
+	check(app.hud.mode=="title","关闭手册回首页")
+	app._activate("help")
+	await process_frame
+	await process_frame
 	for i in 7:
 		await click("chapter"+str(i))
 		check(app.hud.chapter==i,"手册目录 "+str(i))
@@ -82,10 +95,29 @@ func pages() -> void:
 	app.free()
 	await mount()
 	check(app.hud.volumes=={"voice":85,"music":65,"fx":85} and app.hud.is_muted,"重启保留音量和静音")
-	await click("new")
+	await click("venture")
 	await tap(KEY_RIGHT)
 	check(app.guide.current=="choose1","选人介绍")
 	await tap(KEY_ENTER)
+	check(app.hud.mode=="stories" and app.guide.current=="keeper","听爷爷介绍故事")
+	tick(400)
+	check(app.guide.current=="story0","介绍完后朗读默认选中的苹果故事")
+	var mouse := InputEventMouseMotion.new()
+	for name in ["story1","story2","story3"]:
+		var slot := app.hud.slots.filter(func(s):return s.id==name)
+		mouse.position=app.hud.to_global(slot[0].rect.get_center())
+		root.push_input(mouse,true)
+		tick(5)
+	check(app.guide.current=="story0","鼠标滑过时不打断介绍")
+	tick(20)
+	check(app.guide.current=="story3","停在乐园后再介绍乐园")
+	await click("story4")
+	check(app.trip.screen()=="setup" and app.trip.story==4,"电车故事进入统一冒险")
+	app._home()
+	var progress := Journey.new()
+	progress.hero_id=1
+	progress.story=4
+	app.begin(progress)
 	tick(25)
 	check(app.hud.mode=="play" and app.guide.current=="welcome" and not app.guide.player.playing,"静音仍有文字")
 	await tap(KEY_H)
@@ -152,15 +184,10 @@ func movement() -> void:
 	g.stop()
 	await tap(KEY_R)
 	check(g.current=="home0","重听最近一句")
-	# 固定本次练习抽到泡泡盾，第三张牌在满血与受伤时都能挡一次攻击。
-	app.game.run.growth.seed_value=36
 	f.hero.pos=f.map.chest
 	await tap(KEY_E)
-	check(app.hud.mode=="cards" and g.current=="item","开箱后立刻三选一")
-	tick(23)
-	await click("card2")
-	check(app.hud.mode=="play" and app.game.run.growth.opened==[0],"鼠标领一次道具")
-	check(app.game.run.shields==1 and app.game.run.growth.rank("bubble")==1,"第三张泡泡盾只领一层")
+	check(app.hud.mode=="play" and app.game.run.growth.opened==[0] and app.game.run.growth.pending.is_empty(),"开箱不弹卡")
+	check(app.game.run.shields==1 and app.game.run.growth.ranks.is_empty(),"满血时只领一次护盾")
 	tick(25)
 	f.hero.pos=f.map.front
 	await tap(KEY_E)
@@ -169,7 +196,8 @@ func movement() -> void:
 
 func rewards() -> void:
 	var g := app.game.run.growth
-	g.earn(8)
+	g.seed_value=384
+	g.award(0,app.game.run.hero_id)
 	app.game._deal()
 	app._sync()
 	await process_frame
@@ -185,14 +213,17 @@ func rewards() -> void:
 	await tap(KEY_ESCAPE)
 	await click("home")
 	check(app.hud.mode=="title","未选择先保存")
-	await click("continue")
+	await resume_exploration()
 	g=app.game.run.growth
-	check(app.hud.mode=="cards" and g.choices==candidates and g.pending.size()==2,"重启恢复同一批卡")
+	check(app.hud.mode=="cards" and g.choices==candidates and g.pending.size()==1,"重启恢复同一批卡")
 	tick(30)
 	await tap(JOY_BUTTON_DPAD_RIGHT,true)
 	await tap(JOY_BUTTON_A,true)
 	await tap(JOY_BUTTON_A,true)
-	check(g.pending.size()==1 and g.rank(candidates[1])==1,"手柄选择，连按不领下一批")
+	check(g.pending.is_empty() and g.rank(candidates[1])==1,"手柄选择，连按不重复领取")
+	g.award(1,app.game.run.hero_id)
+	app.game._deal()
+	app._sync()
 	tick(28)
 	await tap(KEY_3)
 	check(app.hud.mode=="play" and g.pending.is_empty(),"数字键确认")
@@ -206,7 +237,7 @@ func rewards() -> void:
 	await click("play")
 	var real_path := app.save_path
 	app.save_path=prefix+"/no-folder/save.json"
-	app.game.run.growth.earn(app.game.run.growth.threshold())
+	g.award(2,app.game.run.hero_id)
 	app.game._deal()
 	app._sync()
 	check(app.hud.mode=="save_error" and app.game.is_dirty and app.hud.error!="" and app.guide.current=="retry_save","写入失败提示并保留现场")
@@ -234,15 +265,14 @@ func rewards() -> void:
 	check(app.hud.mode=="lost","护盾用掉并结束受击保护后倒下")
 	await process_frame
 	await process_frame
-	var level := g.level
+	var learned := g.ranks.duplicate()
 	await tap(KEY_ENTER)
-	check(app.game.run.growth.level==level and app.game.run.retries==1 and app.guide.current=="back","重试保留本领与配音")
+	check(app.game.run.growth.ranks==learned and app.game.run.retries==1 and app.guide.current=="back","重试保留本领与配音")
 	check(app.game.run.shields==0 and app.game.run.growth.opened==[0],"重试保留开盖状态，护盾不补发")
 
 func instant_hit() -> void:
 	var progress := Journey.new()
 	progress.hero_id=0
-	progress.growth.earn(2)
 	app.begin(progress)
 	app.game.transition=0
 	var f := app.game.fight
@@ -252,13 +282,13 @@ func instant_hit() -> void:
 	key(KEY_SPACE)
 	key(KEY_SPACE,false)
 	var saved := Journey.read(app.save_path)
-	check(saved.kills==1 and saved.growth.level==2 and saved.growth.choices.size()==3,"闪避触发最后一击，在下次物理帧前已写盘")
-	check(f.fallen.is_empty() and app.hud.mode=="cards","闪避升级只结算一次")
+	check(saved.kills==1 and saved.growth.choices.is_empty() and saved.growth.pending.is_empty(),"闪避触发最后一击，在下次物理帧前已写盘")
+	check(f.fallen.is_empty() and app.hud.mode=="play","闪避击杀不弹卡")
 	await process_frame
 	tick(26)
 	await tap(KEY_1)
 	tick(1)
-	check(progress.growth.xp==0 and progress.growth.pending.is_empty(),"恢复冒险后不重复计入")
+	check(progress.kills==1 and progress.growth.pending.is_empty(),"恢复冒险后不重复计入")
 	progress=Journey.new()
 	app.begin(progress)
 	f=app.game.fight
@@ -267,25 +297,25 @@ func instant_hit() -> void:
 	app._activate("cast")
 	app._activate("cast")
 	saved=Journey.read(app.save_path)
-	check(enemy.hp==0 and saved.growth.xp==1 and saved.kills==1,"大招起手击杀立即结算")
+	check(enemy.hp==0 and saved.growth.pending.is_empty() and saved.kills==1,"大招起手击杀立即结算")
 
 func card_voice() -> void:
 	var progress := Journey.new()
 	app.begin(progress)
 	var g := progress.growth
-	g.earn(3)
+	g.award(0,progress.hero_id)
 	app.game._deal()
 	app.guide.menu("skill0")
 	app._sync()
 	tick(35)
-	check(app.hud.mode=="cards" and app.guide.current=="skill0","升级时先说完刚放的大招")
-	tick(255)
-	check(app.guide.current=="level" and "level" in Journey.read(app.save_path).growth.lessons,"第一次选卡提示接在技能之后，只播一次")
+	check(app.hud.mode=="cards" and app.guide.current=="skill0","守塔后先说完刚放的大招")
+	tick(161)
+	check(app.guide.current=="defended" and "defended" in Journey.read(app.save_path).growth.lessons,"第一次选卡提示接在技能之后，只播一次")
 	tick(350)
 	check(app.guide.current=="","没有重复读选卡提示")
 	progress=Journey.new()
 	app.begin(progress)
-	progress.growth.earn(3)
+	progress.growth.award(0,progress.hero_id)
 	app.game._deal()
 	app.guide.menu("skill0")
 	app._sync()
@@ -293,13 +323,13 @@ func card_voice() -> void:
 	await tap(KEY_2)
 	check(app.hud.mode=="play" and app.guide.current=="skill0","不必等语音结束才能选卡，也不打断新技能介绍")
 	tick(295)
-	check(app.guide.current!="level","已经选完，不补播选卡提示")
+	check(app.guide.current!="defended","已经选完，不补播选卡提示")
 
 func migration() -> void:
 	var paths := OS.get_cmdline_user_args()
 	if paths.is_empty():
 		return
-	# 可选的实档副本只读，用本轮新建的临时存档验证升级与补领。
+	# 可选的实档副本只读，用本轮新建的临时存档验证进度保留。
 	var bytes := FileAccess.get_file_as_bytes(paths[0])
 	var file := FileAccess.open(app.save_path,FileAccess.WRITE)
 	file.store_buffer(bytes)
@@ -307,17 +337,14 @@ func migration() -> void:
 	app._home()
 	await process_frame
 	await process_frame
-	await click("continue")
-	check(app.hud.mode=="cards" and app.game.run.growth.pending==["station:5","station:7","station:4"],"旧档补领三张")
+	await resume_exploration()
+	check(app.hud.mode=="play" and app.game.run.growth.pending.is_empty(),"旧档不再发卡")
 	check(FileAccess.get_file_as_bytes(app.save_path+".bak")==bytes,"用户副本逐字节匹配")
-	for j in 3:
-		tick(32)
-		await tap(KEY_1)
 	check(app.hud.mode=="play" and app.game.run.hero_id==1 and app.game.run.lights==[5,7,4] and app.game.goal_id==9,"旧档回到风车田，前往乐园")
 	await tap(KEY_ESCAPE)
 	await click("home")
-	await click("continue")
-	check(app.hud.mode=="play" and app.game.run.growth.ranks.size()==3,"再次进入不再补发")
+	await resume_exploration()
+	check(app.hud.mode=="play" and app.game.run.growth.ranks.is_empty(),"再次进入不再补发")
 
 func run() -> void:
 	var temp := FileAccess.create_temp(FileAccess.READ_WRITE,"valley_walkup")

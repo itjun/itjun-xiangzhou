@@ -33,7 +33,7 @@ func step(dir: Vector2) -> void:
 	while not game.run.growth.pending.is_empty():
 		if not check(game.run.growth.choices.size()==3,"可挑选三张不同的卡"):
 			break
-		game.choose((game.run.hero_id+game.run.growth.level)%3)
+		game.choose((game.run.hero_id+game.run.growth.defended.size())%3)
 	f.sounds.clear()
 	if game.wave==1:
 		reached_wave=true
@@ -73,7 +73,7 @@ func clear_fight(event: int) -> bool:
 			if game.key_pos.is_finite() or game.run.is_key:
 				return true
 		elif game.stage<0:
-			return check(event==11 or reached_wave,"second wave "+str(event))
+			return check(event==11 or game.run.story in [0,1] or reached_wave,"second wave "+str(event))
 		var p := f.hero.pos
 		var move := Vector2.ZERO
 		var nearest := INF
@@ -133,8 +133,7 @@ func sample(id: int) -> void:
 	if not check(game.room_id==0,"进果农小屋") or not walk(f.map.chest,"chest"):
 		return
 	game.interact()
-	check(progress.growth.source()=="chest" and progress.growth.choices.size()==3,"宝箱道具")
-	game.choose(1)
+	check(progress.growth.pending.is_empty() and progress.growth.choices.is_empty() and progress.growth.opened==[0],"宝箱只给物资")
 	if not walk(f.map.front,"front"):
 		return
 	game.interact()
@@ -142,7 +141,7 @@ func sample(id: int) -> void:
 		return
 	if not progress.is_key and not walk(game.key_pos,"key"):
 		return
-	check(progress.is_key and progress.growth.level>1 and progress.growth.pending.is_empty(),"首站前获得升级卡")
+	check(progress.is_key and progress.growth.ranks.is_empty() and progress.growth.pending.is_empty(),"首站前保持初始能力")
 	game.set_goal(7,false,true)
 	if not walk(C.world(1061,521),"west") or not walk(C.world(1159,521),"east") or not walk(town.devices[7],"water"):
 		return
@@ -150,7 +149,7 @@ func sample(id: int) -> void:
 	if not check(game.stage==7,"开水车电箱") or not clear_fight(7):
 		return
 	var ranks := progress.growth.ranks.duplicate()
-	check(progress.lights==[7] and progress.last==7 and progress.growth.pending.is_empty(),"电站和稀有卡")
+	check(progress.lights==[7] and progress.last==7 and progress.growth.pending.is_empty() and ranks.is_empty(),"电站不发卡")
 	for i in 30:
 		if f.hero.hp<=0:
 			break
@@ -167,7 +166,7 @@ func sample(id: int) -> void:
 	next.cast()
 	next.cast()
 	check(next.skill_time>0 and next.dodge(Vector2.RIGHT),"重试后可放大招和闪避")
-	print("Sample ",progress.hero().name," L",progress.growth.level," ",ranks," restart at ",game.zone)
+	print("Sample ",progress.hero().name," L",progress.growth.defended.size()," ",ranks," restart at ",game.zone)
 
 # 可选地把同一轮沿途的真实检查点写到指定的验收目录，供窗口复查和读档重放。
 func capture(id: String, order: Array) -> void:
@@ -222,11 +221,48 @@ func run_route(id: int, order: Array) -> void:
 		return
 	capture("train",order)
 	game.interact()
-	check(progress.is_won and progress.retries==0,"board train")
+	check(progress.is_won and progress.retries==0 and progress.growth.defended.is_empty() and progress.growth.ranks.is_empty(),"初始战力通关")
 	print(progress.hero().name," ",order," → ",progress.kills," kills · ",int(progress.elapsed),"s · HP ",game.fight.hero.hp)
+
+func story_route(story: int, seed_value: int) -> void:
+	var progress := Journey.new()
+	progress.story=story
+	progress.hero_id=seed_value%4
+	progress.growth.seed_value=seed_value
+	game=Adventure.new(town,progress)
+	game.random.seed=seed_value
+	game.fight.rng.seed=seed_value
+	var f := game.fight
+	var name: String=game.plan.TITLES[story]
+	for i in game.plan.points.size():
+		game._refresh_route(0.5)
+		var end := game.target()
+		if not check(end==game.plan.points[i] and not game.is_blocked,name+" 精灵目标 "+str(i)):
+			return
+		for n in 8000:
+			if f.hero.hp<=0 or f.hero.pos.distance_to(end)<32:
+				break
+			var motion := game.next_point-f.hero.pos
+			step((motion/Combat.STRIDE/f.stride_length(DT,true,false)).limit_length())
+		if not check(game.interaction().get("action")=="story" and f.hero.hp>0,name+" 跟随精灵抵达 "+str(i)+" 终点 "+str(end)):
+			return
+		game.interact()
+		if game.stage>=0 and not clear_fight(game.stage):
+			return
+		if not progress.is_won:
+			var copy := Journey.new()
+			if not check(copy.restore(JSON.parse_string(JSON.stringify(progress.snapshot()))) and copy.chapter==i+1,name+" 中途恢复"):
+				return
+			var continued := Adventure.new(town,copy)
+			check(continued.plan.towers==game.plan.towers and continued.fight.hero.pos==end and continued.target()==game.target(),name+" 续玩不改变路线")
+	check(progress.is_won and progress.growth.ranks.is_empty() and progress.growth.defended.is_empty(),name+" 零守塔获胜")
+	print(name," ",seed_value," ",progress.kills," kills, ",roundi(progress.elapsed),"s")
 
 func _initialize() -> void:
 	town=Town.new()
+	for story in 4:
+		for value in [711,928]:
+			story_route(story,value)
 	for id in [1,3]:
 		sample(id)
 	var orders := [[4,5,7],[5,7,4],[7,4,5],[5,4,7],[4,7,5],[7,5,4]]

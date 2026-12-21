@@ -10,6 +10,7 @@ var checks := 0
 var failures := 0
 var town: Town
 var game: Adventure
+var crossings: Array[int]=[]
 
 func check(is_ok: bool, label: String) -> bool:
 	checks+=1
@@ -42,6 +43,11 @@ func follow(label: String) -> bool:
 		var to := f.map.slide(p,step)
 		if not to.is_equal_approx(p+step) or game.route_length+1<p.distance_to(game.target()):
 			break
+		for i in C.BRIDGES.size():
+			var b: Array=C.BRIDGES[i]
+			var center := C.world(b[0],b[1])
+			if (p.x<center.x)!=(to.x<center.x) and absf(to.y-center.y)<b[3]*C.SCALE.y*0.5:
+				crossings.append(i)
 		distance+=step.length()
 		f.hero.pos=to
 		game._refresh_route(0.08)
@@ -119,10 +125,40 @@ func errands() -> void:
 	game._refresh_route(0)
 	check(not game.guide.is_empty() and game.objective().contains("继续战斗"),"离开战场后指回电箱")
 
+# 从果园一路按精灵给的方向走，在每座桥的中线记一次通过。原地掉头也会再记一次。
+func station_orders() -> void:
+	for order in [[4,5,7],[4,7,5],[5,4,7],[5,7,4],[7,4,5],[7,5,4]]:
+		var run := Journey.new()
+		run.growth.seed_value=38
+		game=Adventure.new(town,run)
+		crossings.clear()
+		for target in [0]+order+[9,11]:
+			game.set_goal(target,false,target in C.STATIONS)
+			check(game.plan.zones[game.mission_index()]==target,"自选电站和高亮任务一致")
+			if target in C.STATIONS:
+				var saved_order := game.plan.train.order.duplicate()
+				var tower := game.plan.towers.find_custom(func(p):return C.nearest_zone(p) in run.targets())
+				if tower>=0:
+					game.mark_tower(tower)
+					check(game.plan.train.order==saved_order,"标记电站附近的塔不改变电站顺序")
+					game.set_goal(target,false,true)
+			game._refresh_route(0)
+			if not follow("电站顺序 "+str(order)+" 目标 "+str(target)):
+				break
+			match target:
+				0: run.is_key=true
+				4,5,7: run.light(target)
+				9: run.is_fair=true
+				11: run.is_boss=true
+		check(run.is_boss and crossings.size() in [2,4],"去程回程各走一座桥 "+str(order))
+		for bridge in crossings:
+			check(crossings.count(bridge)==1,"同一局不往返同一座桥 "+str(order)+" "+str(crossings))
+
 func _initialize() -> void:
 	town=Town.new()
 	game=Adventure.new(town,Journey.new())
 	bridges()
 	errands()
+	station_orders()
 	print("Navigation: ",checks," checks, ",failures," failures")
 	quit(1 if failures else 0)

@@ -27,8 +27,6 @@ func walk(game: Game, end: Vector2, label: String) -> bool:
 		if f.cooldown==0 and not f.enemies.is_empty():
 			f.cast()
 		game.update(DT,(delta/Combat.STRIDE/f.stride_length(DT,true,false)).limit_length(),true,false)
-		while not game.run.growth.choices.is_empty():
-			game.choose(0)
 	return check(f.hero.pos.distance_to(end)<18,label+" 走不到 "+str(end)+" 停在 "+str(f.hero.pos))
 
 func wait_for_door(game: Game) -> void:
@@ -71,7 +69,7 @@ func check_room(id: int, who: int) -> void:
 		if id==8:
 			check(f.enemies.any(func(z):return z.kind=="pot"),"药房惊动铁锅怪")
 		if id==15:
-			check(f.hero.maximum==C.HEROES[who].hp+20,label+" 护甲补片")
+			check(f.hero.maximum==C.HEROES[who].hp and game.run.shields==1,label+" 护甲补片")
 	else:
 		game.interact()
 		check(not game.run.is_won,"首领前不能上车")
@@ -80,8 +78,7 @@ func check_room(id: int, who: int) -> void:
 		if not walk(game,f.map.chest,label+"宝箱"):
 			return
 		game.interact()
-		check(game.run.growth.source()=="chest" and game.run.growth.opened==[id],label+"独立宝箱")
-		game.choose(0)
+		check(game.run.growth.source()=="" and game.run.growth.opened==[id],label+"独立宝箱")
 		game.interact()
 		check(game.run.growth.pending.is_empty(),label+"已开宝箱不能再开")
 	if not walk(game,f.map.side,label+"侧门"):

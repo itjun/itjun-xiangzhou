@@ -35,7 +35,7 @@ func files() -> void:
 	var loaded := Journey.new()
 	check(loaded.restore(Journey.read(path)),"恢复存档")
 	check(loaded.snapshot()==run.snapshot(),"所有进度字段无损")
-	check(loaded.max_hp()==110 and loaded.cooldown()==6,"恢复后的装备和电站奖励")
+	check(loaded.max_hp()==90 and loaded.cooldown()==6,"装备和电站不增加基础属性")
 	for pair in [["version","1"],["hero",-1],["hero",1.5],["hero",4],["key",null],["key",false],
 			["lights",[4,4]],["lights",[1]],["lights",[5,7]],["supplies",[17]],["supplies",[9,9]],
 			["cart",2],["latch","yes"],["boss",true],["fair",true],["seconds",INF],["seconds","1"],

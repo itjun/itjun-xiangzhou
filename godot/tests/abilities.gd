@@ -67,12 +67,12 @@ func dodge(who: int, town: Town) -> void:
 	advance(f,49)
 	check(f.spent==0 and f.dodge(Vector2(1,1)) and f.dodge_direction.is_equal_approx(Vector2(1,1).normalized()),"1.2 秒充好、斜向闪避")
 	f=arena(who)
-	f.run.growth.ranks={"tailwind":1,"breath":3,"mint":2}
-	check(is_equal_approx(f.dodge_cooldown(),0.82) and f.dodge_capacity()==2,"闪避强化")
+	f.run.growth.ranks={"tailwind":1,"breath":1}
+	check(is_equal_approx(f.dodge_cooldown(),0.9) and f.dodge_capacity()==2,"闪避强化")
 	f.dodge(Vector2.RIGHT)
 	advance(f,25)
 	check(f.dodge(Vector2.LEFT) and f.spent==2 and not f.dodge(Vector2.RIGHT),"连续闪避上限")
-	advance(f,80)
+	advance(f,85)
 	check(f.spent==0,"两次充能都能恢复")
 	f=arena(who)
 	f.map.obstacle(Rect2(763,400,40,400))
@@ -130,7 +130,7 @@ func elements() -> void:
 	advance(f,74)
 	check(z.freeze==0 and z.chill==0,"正常解冻")
 	f=arena(1)
-	f.run.growth.ranks={"snow":1,"shard":2}
+	f.run.growth.ranks={"snow":1,"shard":1}
 	z=still(f,"pot",Vector2(132,0))
 	f._fire()
 	advance(f,16)
@@ -144,7 +144,7 @@ func elements() -> void:
 	var far := still(f,"walker",Vector2(180,114))
 	f._fire()
 	advance(f,19)
-	check(z.maximum-z.hp==22 and side.maximum-side.hp==14 and far.hp==far.maximum,"火球只对附近目标附加爆炸伤害")
+	check(z.maximum-z.hp==24 and side.maximum-side.hp==15 and far.hp==far.maximum,"火球只对附近目标附加爆炸伤害")
 	f.run.growth.ranks={"ember":1,"blast":2,"wildfire":1}
 	f._fire()
 	advance(f,22)
@@ -169,8 +169,26 @@ func elements() -> void:
 	f.cast()
 	f.cast()
 	check(f.magic.rays.size()==5,"满月五道风刃")
+	var first := f.magic.strikes.duplicate()
 	advance(f,85)
-	check(f.magic.strikes.all(func(r):return r.back and r.pos.distance_to(P)<1),"月牙按原路飞回")
+	check(first.size()==5 and first.all(func(r):return r.back and r.pos.distance_to(P)<1),"首轮月牙按原路飞回")
+	check(f.magic.next_event==2 and not f.magic.strikes.is_empty(),"第一轮回来后仍有第二轮")
+	advance(f,135)
+	check(f.magic.next_event==3 and f.magic.strikes.is_empty() and f.skill_time==0,"三轮月牙全部回收")
+	f=arena(3)
+	f.map.obstacle(Rect2(645,244,30,236))
+	var covered := still(f,"pot",Vector2(-103,-311))
+	var moving := still(f,"pot",Vector2(410,0))
+	f.cast()
+	f.cast()
+	advance(f,6)
+	moving.pos+=Vector2(0,169)
+	advance(f,45)
+	check(moving.hp==100 and covered.hp==132,"已发射的月牙跟着追兵转弯，隔墙不伤")
+	moving.hp=0
+	var fresh := still(f,"pot",Vector2(-330,188))
+	advance(f,80)
+	check(fresh.hp==100,"第二轮自动寻找新目标")
 
 func trails(id: int) -> void:
 	var f := arena(id)
@@ -235,7 +253,74 @@ func rare_skills() -> void:
 	f.cast()
 	f.cast()
 	advance(f,120)
-	check(f.enemies.all(func(z):return z.hp==64),"盛夏花火的五个独立爆点都能二次引爆")
+	check(f.enemies.size()==5 and f.enemies.all(func(z):return z.hp==50),"盛夏花火的五个独立爆点都能二次引爆")
+
+func tower_skills(who: int) -> void:
+	var f := arena(who)
+	var g := f.run.growth
+	var tag: String=f.run.hero().name
+	for id in ["focus","swift","reach","echo","pierce","triple","companion"]:
+		g.ranks[g.prefix+id]=1
+	if who==3:
+		g.ranks[g.prefix+"twin"]=1
+	f._fire()
+	check(f.shots.size()==(5 if who==3 else 4),tag+"三发、分身与双月叠加")
+	check(f.shots[0].power==roundi(f.hero.power*1.3) and f.shots[-1].power==ceili(f.power()*0.65),tag+"普通武器与伙伴的攻击力")
+	check(f.shots[-1].pos==f.companion_pos() and f.shots[0].pos==P,tag+"伙伴单独出手")
+	check(f.shots[0].left==2+int(who in [0,3]) and f.reach()==Combat.REACH+120,tag+"穿透与射程")
+	check(is_equal_approx(f.hero.delay,f.run.hero().gap/1.25) and f.run.cooldown()==f.run.hero().cd-1,tag+"加快攻击与缩短冷却")
+	f=arena(who)
+	g=f.run.growth
+	var edge := still(f,"pot",Vector2(93,43))
+	f.hero.face=Vector2.RIGHT
+	f._fire()
+	var shot: Dictionary=f.shots[0]
+	shot.target=null
+	shot.velocity=Vector2(770,0)
+	f._projectile(shot,0.12)
+	check(edge.hp==edge.maximum,tag+"武器原尺寸擦边而过")
+	var orange := still(f,"orange",Vector2(176,0))
+	f._telegraph(orange,"orange",P,1.18)
+	orange.windup=0.4
+	var point := Combat.orange_pos(orange)+Vector2(0,f.hero.height*0.45+(f.shot_size()+41)*0.4+3)
+	f._intercept(point-Vector2(20,0),point,0)
+	check(orange.windup>0,tag+"原尺寸在橘子外")
+	g.ranks[g.prefix+"size"]=1
+	f._intercept(point-Vector2(20,0),point,0)
+	check(orange.windup==0,tag+"武器放大后拦截边缘橘子")
+	f._fire()
+	shot=f.shots[-1]
+	shot.target=null
+	shot.velocity=Vector2(770,0)
+	f._projectile(shot,0.12)
+	check(edge.hp<edge.maximum,tag+"武器放大后命中原来够不到的追兵")
+	f=arena(who)
+	g=f.run.growth
+	g.ranks[g.prefix+"ward"]=1
+	f._powers(14.9)
+	check(f.run.shields==0,tag+"护盾等待十五秒")
+	f._powers(0.11)
+	f._powers(15)
+	check(f.run.shields==1,tag+"自动护盾不能囤积")
+	f.hurt(500)
+	check(f.hero.hp==f.hero.maximum and f.run.shields==0,tag+"护盾实际挡伤")
+	g.ranks[g.prefix+"orbit"]=1
+	var close := still(f,"pot",f.orbit_pos(1)-P)
+	f._powers(DT)
+	check(close.hp<close.maximum,tag+"两把环绕武器能独立攻击")
+	g.ranks.clear()
+	g.ranks[g.prefix+"pulse"]=1
+	var before := close.hp
+	f._powers(4.9)
+	check(close.hp==before,tag+"元素脉冲没有提前触发")
+	f._powers(0.11)
+	check(close.hp<before,tag+"五秒元素攻击")
+	g.ranks.clear()
+	g.ranks[g.prefix+"finish"]=1
+	var other := still(f,"pot",close.pos-P+Vector2(34,0))
+	f.hit(close,999)
+	f._powers(DT)
+	check(other.hp<other.maximum and f.bursts.is_empty(),tag+"击败触发元素爆发，不重复伤害")
 
 func _initialize() -> void:
 	var town := Town.new()
@@ -243,6 +328,7 @@ func _initialize() -> void:
 		dodge(id,town)
 		block(id)
 		trails(id)
+		tower_skills(id)
 	elements()
 	rare_skills()
 	print("Abilities: ",checks," checks, ",failures," failures")

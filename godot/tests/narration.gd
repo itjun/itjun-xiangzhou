@@ -16,7 +16,7 @@ func check(ok: bool, label: String) -> void:
 		printerr(label)
 
 func voices(guide: Guide) -> void:
-	check(Lines.TEXT.size()==119,"台词与配音清单")
+	check(Lines.TEXT.size()==165,"台词与配音清单")
 	for id in Lines.TEXT:
 		guide.stop()
 		check(guide.say(id) and guide.current==id and guide.player.playing and guide.player.stream.resource_path.ends_with(id+".mp3"),"触发字幕和音频 "+id)
@@ -27,6 +27,7 @@ func voices(guide: Guide) -> void:
 		else:
 			check(false,"缺少 MP3 "+id)
 	guide.stop()
+	print("MiniMax MP3 ",Lines.TEXT.size())
 	guide.voice_folder="res://tests/missing_guide_audio"
 	check(guide.say("key") and guide.current=="key" and not guide.player.playing,"断音时保留完整字幕")
 	guide.voice_folder="res://sound/guide"
@@ -82,6 +83,80 @@ func wave_voice(app: Main) -> void:
 	guide.follow(game,0)
 	check(guide.current=="again","没有上一段提醒时仍然播报第二波")
 
+func story_voice(app: Main) -> void:
+	for story in 4:
+		var run := Journey.new()
+		run.story=story
+		app.begin(run)
+		var g := app.guide
+		var game := app.game
+		check(g.current=="step%d0"%story,"每条新故事有开场白")
+		g.stop()
+		g.time=31
+		# 起点可能已看得见塔。开场先站定，走到塔旁才计入首次发现。
+		g.travel_time=0
+		game.fight.enemies.clear()
+		g.follow(game,DT)
+		check(g.current!="market","新故事不引导拿金钥匙")
+		g.stop()
+		g.map_opened(game)
+		check(g.current=="tower_map","第一次看地图介绍三种塔")
+		g.stop()
+		g.map_opened(game)
+		check(g.current=="","重复开地图不打断选点")
+		check("tower" not in run.growth.lessons,"开场站定时不提前消耗守塔教学")
+		game.fight.hero.pos=game.plan.towers[0]
+		g.travel_time=10
+		g.stop()
+		g.follow(game,DT)
+		check(g.current=="tower","第一次发现守护塔")
+		game.fight.guard.begin(game,0)
+		g.follow(game,DT)
+		check(g.current=="life","生存塔倒计时")
+		g.tick(8)
+		game.fight.guard.left=14.0
+		g.follow(game,DT)
+		check(g.current=="ring_progress","精灵解释进度圈")
+		game.fight.guard.outside=1.0
+		g.follow(game,DT)
+		check(g.current=="outside","离圈警告")
+		game.fight.guard.outside=0
+		g.follow(game,DT)
+		check(g.current!="outside","回圈停止警告")
+		game.fight.guard.hp=0
+		game.fight.guard.tick(game,DT)
+		g.follow(game,DT)
+		check(g.current=="fallen","失败鼓励")
+		game._advance_task()
+		g.follow(game,DT)
+		check(g.current=="step%d1"%story,"推进故事并换台词")
+		check(Lines.speaker("skill"+str(story))==story and Lines.speaker("choose"+str(story))==story,"角色声线索引")
+	check(Lines.speaker("keeper")==-2 and Lines.speaker("tower")==-1,"爷爷和精灵分开说话")
+
+func film_audio(app: Main) -> void:
+	for i in app.film.CLIPS.size():
+		var info: Dictionary=app.film.CLIPS[i]
+		var path := app.film.path_for(i)
+		var theme := load(path.get_basename()+".ogg") as AudioStreamOggVorbis
+		check(ResourceLoader.exists(path) and theme and not theme.loop and absf(theme.get_length()-info.seconds)<0.05,info.name+" 片长和配乐一致")
+		var end := 0.0
+		for k in info.lines.size():
+			var start: float=info.lines[k][0]
+			var id: String=info.lines[k][1]
+			var who: int=[2,0,0,3,1][i] if k==1 else (-1 if i==4 else -2)
+			var line := load("res://sound/guide/"+id+".mp3") as AudioStreamMP3
+			check(Lines.speaker(id)==who and not Lines.TEXT[id].is_empty(),info.name+" 对白声线和角色相符")
+			check(line and start>=end and start+line.get_length()<info.seconds,info.name+" 对白完整、不重叠")
+			if line:
+				end=start+line.get_length()
+		check(info.lines.size()==2,info.name+" 结局有两句对白")
+	app.film.start(3,0.0,0.57)
+	check(app.film.volume<0.001 and app.film.audio_track==1 and app.film.song.playing and is_equal_approx(app.film.song.volume_linear,0.57),"音效关闭时只播独立配乐和语音")
+	app.film.close()
+	app.film.start(1,0.63,0.0)
+	check(is_equal_approx(app.film.volume,0.63) and not app.film.song.playing,"关闭配乐仍能听见钟声")
+	app.film.close()
+
 func orchestra(app: Main) -> void:
 	var music := app.music
 	check(music.tracks.size()==10,"十条同步分轨")
@@ -130,6 +205,8 @@ func orchestra(app: Main) -> void:
 		run.is_won=true
 		balance(music,game,"win")
 		check(music.levels.finale>0 and music.levels.train==0,"结局主题")
+		balance(music,game,"film")
+		check(music.tracks.values().all(func(t):return t.volume_linear<0.001),"短片和战斗音乐不会叠加")
 		balance(music,game,"win")
 		check(music.get_child_count()==10,"切换场景不重复创建播放器")
 
@@ -148,6 +225,8 @@ func run() -> void:
 	await voices(app.guide)
 	opening(app)
 	wave_voice(app)
+	story_voice(app)
+	film_audio(app)
 	orchestra(app)
 	app.hud.is_muted=true
 	app._volume()
