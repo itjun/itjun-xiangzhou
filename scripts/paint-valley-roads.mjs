@@ -20,12 +20,17 @@ function square(x,y,w,h,dirt) {
 // 南坡的果园小路、菜地和通往庄园的坡道
 road(16,'M108 868 Q73 842 78 802 T139 755 Q219 730 252 780 T374 794',true);
 road(12,'M79 813 Q134 850 209 829 T258 745 Q227 712 176 691 T139 755',true);
-road(12,'M36 725 Q105 729 164 686 L223 628 Q261 578 321 573',true);
+road(12,'M36 725 Q105 729 164 686 C211 649 234 583 321 573',true);
 road(10,'M81 809 Q34 782 51 711 T91 604 L142 567',true);
 road(11,'M139 755 Q146 681 205 686 T314 719 Q344 713 390 731',true);
 road(9,'M108 868 Q145 919 190 879 L208 829',true);
-road(13,'M79 812 Q80 848 94 876 L99 900 L139 904 M94 876 L110 868',true);
+road(13,'M79 812 Q80 848 94 876 Q96 900 111 901 L139 904 M94 876 L110 868',true);
 square(93,875,16,15,true);
+// 沿山脚从果园进庄园，河谷南北各留一条贯通的小路。
+road(12,'M139 755 C169 694 111 649 142 567 Q161 537 180 516',true);
+road(12,'M209 829 C269 808 294 780 314 719 Q349 690 378 683',true);
+road(13,'M321 573 C295 537 303 474 348 355');
+road(11,'M457 310 C400 293 312 315 278 254',true);
 // 风车小径、麦田、山脚
 road(20,'M161 314 Q121 261 189 222 Q254 184 194 128 Q155 95 115 117 L70 159',true);
 road(14,'M62 96 Q42 138 75 165 T118 201 L194 128 Q207 76 304 98 L345 47',true);
@@ -44,7 +49,7 @@ road(10,'M1232 677 Q1261 651 1300 677 L1422 650',true);
 road(18,'M161 314 Q132 337 194 356 T348 355 L457 310 L588 315');
 road(14,'M161 314 Q85 293 57 355 T98 385 Q159 351 197 358');
 road(12,'M98 385 Q61 511 139 554 T246 573 L321 573 L385 531');
-road(15,'M227 432 L246 476 L246 572 Q288 607 328 607 L400 630');
+road(15,'M227 432 L246 476 Q246 544 253 566 Q276 604 328 607 L400 630');
 road(11,'M246 476 Q173 467 148 494 L135 425 Q164 395 227 432 L267 404 L289 369');
 road(11,'M246 476 Q335 469 337 510 Q338 556 305 573 M148 493 Q170 527 247 522 L335 510');
 road(13,'M188 354 L167 409 M349 355 Q323 406 375 427 L405 461 L385 532 Q387 579 413 599');
@@ -92,7 +97,17 @@ for (const [i,[,x,y]] of rows('ZONES').entries()) {
 for (const [i,[,x,y]] of rows('HOUSES').entries()) square(x,y,i===0?8:17,i===0?8:16,i<2);
 const scale = 3, width=1536*scale, height=1024*scale;
 const svg = `<svg width="${width}" height="${height}" viewBox="0 0 1536 1024"><rect width="1536" height="1024" fill="black"/>${paths.join('')}</svg>`;
-const pixels = await sharp(Buffer.from(svg)).removeAlpha().blur(1.4).raw().toBuffer();
+// 先合并所有路面再圆滑内角。单条描边的 round 只能处理外角，
+// 岔路间仍会留下尖锐的草地。窄路保留完整的路心，河岸独立绘制。
+const pixels = await sharp(Buffer.from(svg)).removeAlpha().blur(10).raw().toBuffer();
+for (let i=0; i<pixels.length; i+=3) {
+  const total=pixels[i]+pixels[i+1];
+  if (!total) continue;
+  const coverage=Math.max(0, Math.min(1, (total-82)/72));
+  const area=Math.round(255*coverage*coverage*(3-2*coverage));
+  pixels[i]=Math.round(area*pixels[i]/total);
+  pixels[i+1]=area-pixels[i];
+}
 const river = rows('RIVER');
 for(let j=0;j<height;j++){
   const y=(j+0.5)/scale;

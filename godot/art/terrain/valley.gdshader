@@ -10,6 +10,8 @@ uniform float phase;
 uniform vec2 extent;
 
 // 地图通道只记录道路和河岸的轮廓，脚下纹理由世界坐标采样。
+uniform float soften = 0.0;
+
 void fragment(){
 	vec2 p = UV * extent;
 	vec2 ground = p * vec2(1.0,1.23);
@@ -46,5 +48,6 @@ void fragment(){
 		terrain = mix(terrain,rock,smoothstep(0.18,0.36,bank+border*0.27));
 		terrain = mix(terrain,river+froth*vec3(0.39,0.33,0.25),smoothstep(0.45,0.55,bank));
 	}
+	terrain = mix(terrain,vec3(0.88,0.83,0.64),soften*(1.0-smoothstep(0.05,0.45,bank)));
 	COLOR = vec4(terrain,1.0);
 }
