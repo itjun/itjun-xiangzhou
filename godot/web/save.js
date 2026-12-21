@@ -3,7 +3,12 @@ async function prepareValleyStorage(config) {
   if (typeof window.claude?.use !== 'function') return
   config.focusCanvas = false
   config.persistentPaths = []
-  const slots = ['valley-v1.json', 'valley-v1.json.bak', 'valley-record.json', 'options.json']
+  const slots = [
+    'valley-v1.json', 'valley-v1.json.bak', 'valley-record.json', 'options.json',
+    'expedition-v31.json', 'expedition-times.json.standard', 'expedition-times.json.family',
+    'valley-walk-v5.json', 'valley-walk-v5.json.chapter',
+    'valley-walk-times.json.standard', 'valley-walk-times.json.family'
+  ]
   const records = new Map()
   let documentRef
   let queue = Promise.resolve()
