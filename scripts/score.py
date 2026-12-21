@@ -46,7 +46,7 @@ def add(layer, start, wave, level, pan=0):
         layer[:len(parts) - end] += parts[end:]
 
 
-def note(layer, instrument, beat, key, duration, volume, pan=0):
+def note(layer, instrument, beat, key, duration, volume, pan=0, rng=RNG):
     hz = 440 * 2 ** ((key - 69) / 12)
     length = duration * BEAT
     t = times(length + (0.16 if instrument == "flute" else 1.4))
@@ -54,7 +54,7 @@ def note(layer, instrument, beat, key, duration, volume, pan=0):
     if instrument == "flute":
         phase += 0.24 * np.sin(31 * t) * (1 - np.exp(-3 * t)) + 0.5 * np.exp(-24 * t)
         wave = np.sin(phase) + 0.113 * np.sin(phase * 2) + 0.065 * np.sin(phase * 3)
-        wave += RNG.normal(0, 0.008, t.size)
+        wave += rng.normal(0, 0.008, t.size)
         wave *= (1 - np.exp(-19 * t)) * np.exp(-np.maximum(0, t - length * 0.72) * 13)
     elif instrument == "bells":
         wave = np.sin(phase) * np.exp(-2.0 * t) + 0.28 * np.sin(phase * 2.68) * np.exp(-4.8 * t)
@@ -76,7 +76,7 @@ def note(layer, instrument, beat, key, duration, volume, pan=0):
             wave += weight * (np.sin(detuned) + 0.39 * np.sin(detuned * 1.0017)) * np.exp(-t * (0.68 + i * 0.41))
         wave *= np.exp(-np.maximum(0, t - length) * 3.5)
     wave *= np.minimum(1, t * 195) * np.minimum(1, (t[-1] - t) * 20)
-    add(layer, beat * BEAT + RNG.uniform(-0.009, 0.009), wave, volume * RNG.uniform(0.9, 1.05), pan)
+    add(layer, beat * BEAT + rng.uniform(-0.009, 0.009), wave, volume * rng.uniform(0.9, 1.05), pan)
 
 
 def score(name):
